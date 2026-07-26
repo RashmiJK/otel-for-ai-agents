@@ -11,3 +11,18 @@ wheels/
 
 # Project-specific files
 CLAUDE.md
+
+# UI mockups
+design_handoff_otel_agent_ui/
+
+# macOS
+.DS_Store
+
+# secret files
+.env
+
+# claude interaction files
+.claude/
+
+# console export files
+collector-output.txt
