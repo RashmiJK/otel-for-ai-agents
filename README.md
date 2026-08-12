@@ -1,50 +1,48 @@
-# Draft notes (not final — working notes for the README and the LinkedIn article)
+# otel-for-ai-agents
 
-1. The OpenTelemetry docs MCP server requires authorization (OAuth) before it can be used.
+A beginner-friendly, **vendor-neutral** OpenTelemetry (OTel) sample for AI agents.
 
-2. Observability is already built into the Claude Agent SDK:
-   https://code.claude.com/docs/en/agent-sdk/observability
+Two goals:
 
-3. Run a local instance of the OpenTelemetry Collector:
-   https://opentelemetry.io/docs/collector/quick-start/
+1. Help people new to observability learn OpenTelemetry fundamentals.
+2. Provide a runnable sample app whose telemetry backend can be swapped
+   without code changes.
 
-   ```
-   docker run \
-     -p 127.0.0.1:4317:4317 \
-     -p 127.0.0.1:4318:4318 \
-     -p 127.0.0.1:55679:55679 \
-     otel/opentelemetry-collector:0.157.0 \
-     2>&1 | tee collector-output.txt
-   ```
+Two agents with roughly the same tool access are built for comparison — one
+with **LangGraph**, one with the **Claude Agent SDK** — both instrumented with
+OpenTelemetry. A Gradio UI lets you trigger either agent and watch its
+telemetry flow through an OpenTelemetry Collector to a backend of your choice
+(Jaeger, Phoenix, SigNoz, Grafana Tempo, ...), so swapping backends is a
+Collector config change, not a code change.
 
-4. Terminology to not miss in the LinkedIn article:
-   - Observability
-   - Trace ID, span ID, W3C Trace Context
-   - Monitoring vs. Observability — monitoring tells you there is an error;
-     tracing tells you where it is, but not necessarily why.
-   - The three pillars: metrics, traces, logs
-     - Metrics — quantitative information about your system
-     - Logs — understand errors by looking at stack traces
-     - Traces — show you where a problem appears
-   - Instrumentation — code added to an app to: start a trace, extract trace
-     context from inbound requests, create spans representing operations,
-     collect telemetry data, add trace context to outbound requests, and send
-     telemetry data to a backend.
-   - Auto-instrumentation
+## Setup
 
-5. Run Jaeger locally as a backend:
+This project uses [uv](https://docs.astral.sh/uv/) to manage dependencies and
+the virtual environment.
 
-   ```
-   docker run --rm --name jaeger \
-     -e COLLECTOR_OTLP_ENABLED=true \
-     -p 5778:5778 \
-     -p 16686:16686 \
-     -p 4317:4317 \
-     -p 4318:4318 \
-     jaegertracing/all-in-one:1.54
-   ```
+```bash
+uv sync
+```
 
-   - `5778` — HTTP: agent serves configs (sampling, etc.)
-   - `16686` — HTTP: query service frontend (the Jaeger UI)
-   - `4317` — gRPC: collector accepts OTLP over gRPC
-   - `4318` — HTTP: collector accepts OTLP over HTTP
+Add your API keys to a `.env` file in the project root (never commit this
+file):
+
+```
+OPENAI_API_KEY=...
+ANTHROPIC_API_KEY=...
+```
+
+## Running the app
+
+```bash
+uv run app.py
+```
+
+Or, for auto-reload during development:
+
+```bash
+uv run gradio app.py
+```
+
+No manual virtual environment activation needed — `uv run <cmd>` sets up the
+correct environment first.

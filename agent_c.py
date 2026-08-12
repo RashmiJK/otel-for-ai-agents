@@ -1,8 +1,14 @@
 import asyncio
+import time
 from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
 from claude_agent_sdk import query, ClaudeAgentOptions
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 OTEL_ENV = {
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
@@ -18,9 +24,14 @@ OTEL_ENV = {
     "OTEL_METRIC_EXPORT_INTERVAL": "1000",
     "OTEL_LOGS_EXPORT_INTERVAL": "1000",
     "OTEL_TRACES_EXPORT_INTERVAL": "1000",
-    "OTEL_SERVICE_NAME": "agent_c",
+    # Standard OTLP resource attributes. These are used to identify the service in the backend.
+    "OTEL_SERVICE_NAME": "agentc-cli",
     "OTEL_RESOURCE_ATTRIBUTES": "service.version=0.0.1,deployment.environment=dev",
-
+    # Enable logging of user prompts to the backend.
+    "OTEL_LOG_USER_PROMPTS": "1",
+    "OTEL_LOG_TOOL_DETAILS": "1",
+    "OTEL_LOG_TOOL_CONTENT": "1",
+    "OTEL_LOG_RAW_API_BODIES": "1",
 }
 
 async def run(prompt: str):
@@ -44,15 +55,29 @@ async def run(prompt: str):
 
 
 if __name__ == "__main__":
+    # Minimal app-level tracer, separate from the CLI subprocess's own telemetry
+    # (OTEL_ENV above). Its purpose here is to link traces to this application.
+    # Claude Agent SDK auto-injects TRACEPARENT/TRACESTATE
+    # into the CLI subprocess and its claude_code.interaction span becomes a
+    # child of this one, instead of a disconnected root trace.
+    provider = TracerProvider(resource=Resource.create({"service.name": "agentc-app"}))
+    provider.add_span_processor(
+        SimpleSpanProcessor(OTLPSpanExporter(endpoint="http://localhost:4318/v1/traces"))
+    )
+    trace.set_tracer_provider(provider)
+    tracer = trace.get_tracer("agentc-app-tracer")
+
     async def _main():
         async for message in run(
-            "What is Resource in Opentelemetry? Please provide a brief explanation and a link to the relevant documentation."
+#            "What is Resource in Opentelemetry? Please provide a brief explanation and a link to the relevant documentation."
+             "Search the OpenTelemtry documentation and provide a brief information on what is an exporter in OpenTelemetry. Inlcude citations."
         ):
             if hasattr(message, "result"):
                 pprint(message.result)
-    while True:
-        try:
+
+    try:
+        with tracer.start_as_current_span("agent_c_manual_run"):
             asyncio.run(_main())
-        except KeyboardInterrupt:
-            print("Exiting...")
-            break
+        time.sleep(5)
+    except KeyboardInterrupt:
+        print("Exiting...")

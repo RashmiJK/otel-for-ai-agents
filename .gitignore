@@ -15,11 +15,17 @@ CLAUDE.md
 # UI mockups
 design_handoff_otel_agent_ui/
 
+# Reference material (local only)
+article-notes/
+
 # macOS
 .DS_Store
 
 # secret files
 .env
+
+# Playwright MCP session artifacts
+.playwright-mcp/
 
 # claude interaction files
 .claude/
