@@ -1,11 +1,18 @@
 import asyncio
-import time
+import logging
 from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
 from claude_agent_sdk import query, ClaudeAgentOptions
-from opentelemetry import trace
+from opentelemetry import metrics, trace
+from opentelemetry._logs import set_logger_provider
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -55,17 +62,52 @@ async def run(prompt: str):
 
 
 if __name__ == "__main__":
-    # Minimal app-level tracer, separate from the CLI subprocess's own telemetry
-    # (OTEL_ENV above). Its purpose here is to link traces to this application.
-    # Claude Agent SDK auto-injects TRACEPARENT/TRACESTATE
-    # into the CLI subprocess and its claude_code.interaction span becomes a
-    # child of this one, instead of a disconnected root trace.
-    provider = TracerProvider(resource=Resource.create({"service.name": "agentc-app"}))
-    provider.add_span_processor(
+    # Minimal app-level telemetry, separate from the CLI subprocess's own
+    # telemetry (OTEL_ENV above). Traces get real parent-child linkage: the
+    # Claude Agent SDK auto-injects TRACEPARENT/TRACESTATE into the CLI
+    # subprocess, so its claude_code.interaction span becomes a child of
+    # agent_c_run below instead of a disconnected root trace. Metrics have
+    # no such parent-child concept in OTel's data model — agentc-cli and
+    # agentc-app metrics stay two independent streams, associated only by
+    # sharing the same Resource attributes set here. Logs sit in between:
+    # a log emitted while agent_c_run is active auto-picks up its
+    # trace_id/span_id via LoggingHandler, so it correlates to that span
+    # even though logs, like metrics, have no parent-child structure of
+    # their own.
+    APP_RESOURCE = Resource.create({
+        "service.name": "agentc-app",
+        "service.version": "0.0.1",
+        "deployment.environment": "dev",
+    })
+
+    tracer_provider = TracerProvider(resource=APP_RESOURCE)
+    tracer_provider.add_span_processor(
         SimpleSpanProcessor(OTLPSpanExporter(endpoint="http://localhost:4318/v1/traces"))
     )
-    trace.set_tracer_provider(provider)
+    trace.set_tracer_provider(tracer_provider)
     tracer = trace.get_tracer("agentc-app-tracer")
+
+    metric_reader = PeriodicExportingMetricReader(
+        OTLPMetricExporter(endpoint="http://localhost:4318/v1/metrics"),
+        export_interval_millis=3000,
+    )
+    meter_provider = MeterProvider(resource=APP_RESOURCE, metric_readers=[metric_reader])
+    metrics.set_meter_provider(meter_provider)
+    meter = metrics.get_meter("agentc-app-meter")
+    run_counter = meter.create_counter(
+        "agentc.app.run.count",
+        unit="1",
+        description="Number of agent_c runs started",
+    )
+
+    logger_provider = LoggerProvider(resource=APP_RESOURCE)
+    logger_provider.add_log_record_processor(
+        BatchLogRecordProcessor(OTLPLogExporter(endpoint="http://localhost:4318/v1/logs"))
+    )
+    set_logger_provider(logger_provider)
+    app_logger = logging.getLogger("agentc-app")
+    app_logger.addHandler(LoggingHandler(level=logging.INFO, logger_provider=logger_provider))
+    app_logger.setLevel(logging.INFO)
 
     async def _main():
         async for message in run(
@@ -76,8 +118,13 @@ if __name__ == "__main__":
                 pprint(message.result)
 
     try:
-        with tracer.start_as_current_span("agent_c_manual_run"):
+        with tracer.start_as_current_span("agent_c_run"):
+            run_counter.add(1)
+            app_logger.info("Starting agent_c run")
             asyncio.run(_main())
-        time.sleep(5)
     except KeyboardInterrupt:
         print("Exiting...")
+    finally:
+        tracer_provider.force_flush()
+        meter_provider.force_flush()
+        logger_provider.force_flush()
