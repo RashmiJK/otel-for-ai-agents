@@ -1,21 +1,31 @@
 import asyncio
 import logging
+import time
 from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
 from claude_agent_sdk import query, ClaudeAgentOptions
-from opentelemetry import metrics, trace
-from opentelemetry._logs import set_logger_provider
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+
+# Shared across all three signals
 from opentelemetry.sdk.resources import Resource
+
+# Traces
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+# Metrics
+from opentelemetry import metrics
+from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+
+# Logs
+from opentelemetry._logs import set_logger_provider
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 
 OTEL_ENV = {
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
@@ -63,17 +73,18 @@ async def run(prompt: str):
 
 if __name__ == "__main__":
     # Minimal app-level telemetry, separate from the CLI subprocess's own
-    # telemetry (OTEL_ENV above). Traces get real parent-child linkage: the
-    # Claude Agent SDK auto-injects TRACEPARENT/TRACESTATE into the CLI
-    # subprocess, so its claude_code.interaction span becomes a child of
-    # agent_c_run below instead of a disconnected root trace. Metrics have
-    # no such parent-child concept in OTel's data model — agentc-cli and
-    # agentc-app metrics stay two independent streams, associated only by
-    # sharing the same Resource attributes set here. Logs sit in between:
-    # a log emitted while agent_c_run is active auto-picks up its
-    # trace_id/span_id via LoggingHandler, so it correlates to that span
-    # even though logs, like metrics, have no parent-child structure of
-    # their own.
+    # telemetry (OTEL_ENV above):
+    # - Traces: real parent-child linkage — the Claude Agent SDK
+    #   auto-injects TRACEPARENT/TRACESTATE into the CLI subprocess, so its
+    #   claude_code.interaction span becomes a child of agent_c_run below
+    #   instead of a disconnected root trace.
+    # - Metrics: no parent-child concept in OTel's data model — agentc-cli
+    #   and agentc-app metrics stay two independent streams, associated
+    #   only by sharing the same Resource attributes set here.
+    # - Logs: in between — a log emitted while agent_c_run is active
+    #   auto-picks up its trace_id/span_id via LoggingHandler, correlating
+    #   it to that span, even though logs (like metrics) have no
+    #   parent-child structure of their own.
     APP_RESOURCE = Resource.create({
         "service.name": "agentc-app",
         "service.version": "0.0.1",
@@ -99,6 +110,11 @@ if __name__ == "__main__":
         unit="1",
         description="Number of agent_c runs started",
     )
+    run_duration = meter.create_histogram(
+        "agentc.app.run.duration",
+        unit="ms",
+        description="Time spent running an agent_c prompt end-to-end",
+    )
 
     logger_provider = LoggerProvider(resource=APP_RESOURCE)
     logger_provider.add_log_record_processor(
@@ -107,7 +123,7 @@ if __name__ == "__main__":
     set_logger_provider(logger_provider)
     app_logger = logging.getLogger("agentc-app")
     app_logger.addHandler(LoggingHandler(level=logging.INFO, logger_provider=logger_provider))
-    app_logger.setLevel(logging.INFO)
+    app_logger.setLevel(logging.DEBUG)
 
     async def _main():
         async for message in run(
@@ -121,7 +137,9 @@ if __name__ == "__main__":
         with tracer.start_as_current_span("agent_c_run"):
             run_counter.add(1)
             app_logger.info("Starting agent_c run")
+            start = time.monotonic()
             asyncio.run(_main())
+            run_duration.record((time.monotonic() - start) * 1000)
     except KeyboardInterrupt:
         print("Exiting...")
     finally:
