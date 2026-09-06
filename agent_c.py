@@ -91,6 +91,7 @@ if __name__ == "__main__":
         "deployment.environment": "dev",
     })
 
+    # Traces
     tracer_provider = TracerProvider(resource=APP_RESOURCE)
     tracer_provider.add_span_processor(
         SimpleSpanProcessor(OTLPSpanExporter(endpoint="http://localhost:4318/v1/traces"))
@@ -98,6 +99,7 @@ if __name__ == "__main__":
     trace.set_tracer_provider(tracer_provider)
     tracer = trace.get_tracer("agentc-app-tracer")
 
+    # Metrics
     metric_reader = PeriodicExportingMetricReader(
         OTLPMetricExporter(endpoint="http://localhost:4318/v1/metrics"),
         export_interval_millis=3000,
