@@ -41,6 +41,7 @@ OTEL_ENV = {
     "OTEL_LOG_RAW_API_BODIES": "1",
 }
 
+
 async def run(prompt: str):
     options = ClaudeAgentOptions(
         mcp_servers={
@@ -55,7 +56,7 @@ async def run(prompt: str):
             "Glob",
             "mcp__opentelemetry-docs__search_open_telemetry_knowledge_sources",
         ],
-        env=OTEL_ENV
+        env=OTEL_ENV,
     )
     async for message in query(prompt=prompt, options=options):
         yield message

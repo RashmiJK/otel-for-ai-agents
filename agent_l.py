@@ -13,12 +13,14 @@ from opentelemetry import trace
 
 import telemetry
 
-mcp_client = MultiServerMCPClient({
-    "docs-langchain": {
-        "url": "https://docs.langchain.com/mcp",
-        "transport": "streamable_http",
+mcp_client = MultiServerMCPClient(
+    {
+        "docs-langchain": {
+            "url": "https://docs.langchain.com/mcp",
+            "transport": "streamable_http",
+        }
     }
-})
+)
 
 # Bash/Read/Glob equivalents, for rough tool-access parity with agent_c.py.
 shell_tool = ShellTool(ask_human_input=True)  # prompts before executing, unlike the default
@@ -29,6 +31,7 @@ read_tool = ReadFileTool()
 def glob_tool(pattern: str) -> list[str]:
     """Find files matching a glob pattern (e.g. '**/*.py')."""
     return glob_module.glob(pattern, recursive=True)
+
 
 model = init_chat_model("openai:gpt-4.1")
 

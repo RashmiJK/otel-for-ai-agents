@@ -18,11 +18,13 @@ _tracer_provider: TracerProvider | None = None
 
 
 def build_resource(service_name: str) -> Resource:
-    return Resource.create({
-        "service.name": service_name,
-        "service.version": "0.0.1",
-        "deployment.environment": "dev",
-    })
+    return Resource.create(
+        {
+            "service.name": service_name,
+            "service.version": "0.0.1",
+            "deployment.environment": "dev",
+        }
+    )
 
 
 def setup_tracing(service_name: str) -> TracerProvider:
