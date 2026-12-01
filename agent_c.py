@@ -4,23 +4,18 @@ import time
 from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
-import telemetry
-from claude_agent_sdk import query, ClaudeAgentOptions
 
-# Traces
-from opentelemetry import trace
-
-# Metrics
-from opentelemetry import metrics
+from claude_agent_sdk import ClaudeAgentOptions, query
+from opentelemetry import metrics, trace
+from opentelemetry._logs import set_logger_provider
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 
-# Logs
-from opentelemetry._logs import set_logger_provider
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+import telemetry
 
 OTEL_ENV = {
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
@@ -116,8 +111,8 @@ if __name__ == "__main__":
 
     async def _main():
         async for message in run(
-#            "What is Resource in Opentelemetry? Please provide a brief explanation and a link to the relevant documentation."
-             "Search the OpenTelemtry documentation and provide a brief information on what is an exporter in OpenTelemetry. Inlcude citations."
+            "Search the OpenTelemetry documentation and provide a brief information on "
+            "what is an exporter in OpenTelemetry. Include citations."
         ):
             if hasattr(message, "result"):
                 pprint(message.result)

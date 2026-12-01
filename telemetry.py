@@ -44,7 +44,7 @@ _langchain_instrumented = False
 
 
 def instrument_langchain() -> None:
-    """Auto-instrument LangChain/LangGraph (Agent L) with OpenInference. Call after setup_tracing."""
+    """Auto-instrument LangChain/LangGraph with OpenInference (after setup_tracing)."""
     global _langchain_instrumented
     if _langchain_instrumented:
         return

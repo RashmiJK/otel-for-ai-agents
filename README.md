@@ -100,3 +100,17 @@ from an already-running container is the most common snag here.
 4. Open `http://localhost:3000` (login `admin`/`admin`) → **Explore** →
    pick a data source: **Tempo** for traces, **Prometheus** for metrics,
    **Loki** for logs.
+
+## Development
+
+Linting, formatting and type checking use [ruff](https://docs.astral.sh/ruff/)
+and [mypy](https://mypy-lang.org/). Both are dev dependencies, installed by
+`uv sync`; their settings live in `pyproject.toml`.
+
+Run before committing:
+
+```bash
+uv run ruff check --fix   # lint, auto-fixing what's safe
+uv run ruff format        # format
+uv run mypy .             # type check
+```

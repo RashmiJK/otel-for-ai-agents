@@ -1,20 +1,22 @@
-import glob as glob_module
 import asyncio
+import glob as glob_module
 
 import config  # noqa: F401 — loads .env as a side effect of import
-import telemetry
-from opentelemetry import trace
+
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_community.tools import ShellTool
 from langchain_community.tools.file_management.read import ReadFileTool
 from langchain_core.tools import tool
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from opentelemetry import trace
+
+import telemetry
 
 mcp_client = MultiServerMCPClient({
     "docs-langchain": {
         "url": "https://docs.langchain.com/mcp",
-        "transport": "http",
+        "transport": "streamable_http",
     }
 })
 
@@ -34,7 +36,9 @@ model = init_chat_model("openai:gpt-4.1")
 async def run(prompt: str):
     mcp_tools = await mcp_client.get_tools()
     agent = create_agent(model, tools=[shell_tool, read_tool, glob_tool, *mcp_tools])
-    async for chunk in agent.astream({"messages": prompt}, stream_mode="updates"):
+    async for chunk in agent.astream(
+        {"messages": [{"role": "user", "content": prompt}]}, stream_mode="updates"
+    ):
         for update in chunk.values():
             for message in update["messages"]:
                 yield message
@@ -47,7 +51,8 @@ if __name__ == "__main__":
 
     async def main():
         async for message in run(
-            "Search the LangChain documentation and briefly explain what a LangGraph checkpointer is."
+            "Search the LangChain documentation and briefly explain "
+            "what a LangGraph checkpointer is."
         ):
             message.pretty_print()
 
