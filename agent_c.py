@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import time
 from pprint import pprint
 
@@ -7,10 +6,6 @@ import config  # noqa: F401 — loads .env as a side effect of import
 
 from claude_agent_sdk import ClaudeAgentOptions, query
 from opentelemetry import trace
-from opentelemetry._logs import set_logger_provider
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 
 import telemetry
 
@@ -68,12 +63,11 @@ if __name__ == "__main__":
     #   instead of a disconnected root trace.
     # - Metrics: no parent-child concept in OTel's data model — agentc-cli
     #   and agentc-app metrics stay two independent streams, associated
-    #   only by sharing the same Resource attributes set here.
+    #   only by sharing the same Resource attributes (telemetry.build_resource).
     # - Logs: in between — a log emitted while agent_c_run is active
     #   auto-picks up its trace_id/span_id via LoggingHandler, correlating
     #   it to that span, even though logs (like metrics) have no
     #   parent-child structure of their own.
-    APP_RESOURCE = telemetry.build_resource("agentc-app")
 
     # Traces
     tracer_provider = telemetry.setup_tracing("agentc-app")
@@ -84,14 +78,9 @@ if __name__ == "__main__":
     run_metrics = telemetry.create_run_metrics()
     run_attrs = {"agent": "C"}
 
-    logger_provider = LoggerProvider(resource=APP_RESOURCE)
-    logger_provider.add_log_record_processor(
-        BatchLogRecordProcessor(OTLPLogExporter(endpoint="http://localhost:4318/v1/logs"))
-    )
-    set_logger_provider(logger_provider)
-    app_logger = logging.getLogger("agentc-app")
-    app_logger.addHandler(LoggingHandler(level=logging.INFO, logger_provider=logger_provider))
-    app_logger.setLevel(logging.DEBUG)
+    # Logs
+    logger_provider = telemetry.setup_logging("agentc-app")
+    app_logger = telemetry.get_app_logger("agentc-app")
 
     async def _main():
         async for message in run(

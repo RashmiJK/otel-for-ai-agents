@@ -57,6 +57,9 @@ if __name__ == "__main__":
     run_metrics = telemetry.create_run_metrics()
     run_attrs = {"agent": "L"}
 
+    logger_provider = telemetry.setup_logging("agentl-app")
+    app_logger = telemetry.get_app_logger("agentl-app")
+
     async def main():
         async for message in run(
             "Search the LangChain documentation and briefly explain "
@@ -67,9 +70,11 @@ if __name__ == "__main__":
     try:
         with tracer.start_as_current_span("agent_l_run"):
             run_metrics.count.add(1, run_attrs)
+            app_logger.info("Starting agent_l run")
             start = time.monotonic()
             asyncio.run(main())
             run_metrics.duration.record(time.monotonic() - start, run_attrs)
     finally:
         tracer_provider.force_flush()
         meter_provider.force_flush()
+        logger_provider.force_flush()

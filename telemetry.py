@@ -6,12 +6,17 @@
   trace.get_tracer(...) exports through the same pipeline.
 """
 
+import logging
 from dataclasses import dataclass
 
 from opentelemetry import metrics, trace
+from opentelemetry._logs import set_logger_provider
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.metrics import Counter, Histogram
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
@@ -27,6 +32,7 @@ RUN_DURATION_BUCKETS_S = (1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 180, 300)
 
 _tracer_provider: TracerProvider | None = None
 _meter_provider: MeterProvider | None = None
+_logger_provider: LoggerProvider | None = None
 
 
 def build_resource(service_name: str) -> Resource:
@@ -99,6 +105,53 @@ def create_run_metrics() -> RunMetrics:
             description="Time spent running an agent prompt end-to-end",
         ),
     )
+
+
+def _not_from_otel_sdk(record: logging.LogRecord) -> bool:
+    # The SDK's own warnings (e.g. "failed to export") would otherwise be
+    # exported through the same pipeline they are complaining about.
+    return not record.name.startswith("opentelemetry")
+
+
+def setup_logging(service_name: str) -> LoggerProvider:
+    """Create the global LoggerProvider and attach it to the root logger.
+
+    - Root logger at WARNING: every library's warnings/errors are exported.
+    - Our own loggers (see get_app_logger) log at INFO.
+    - A console handler keeps warnings visible in the terminal.
+    - warnings.warn(...) messages are routed into logging ("py.warnings").
+    Safe to call more than once.
+    """
+    global _logger_provider
+    if _logger_provider is not None:
+        return _logger_provider
+
+    provider = LoggerProvider(resource=build_resource(service_name))
+    provider.add_log_record_processor(
+        BatchLogRecordProcessor(OTLPLogExporter(endpoint=f"{OTLP_ENDPOINT}/v1/logs"))
+    )
+    set_logger_provider(provider)
+
+    otel_handler = LoggingHandler(logger_provider=provider)
+    otel_handler.addFilter(_not_from_otel_sdk)
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.WARNING)
+
+    root = logging.getLogger()
+    root.setLevel(logging.WARNING)
+    root.addHandler(otel_handler)
+    root.addHandler(console_handler)
+    logging.captureWarnings(True)
+
+    _logger_provider = provider
+    return provider
+
+
+def get_app_logger(name: str) -> logging.Logger:
+    """A logger for our own code: INFO and above, exported via the root handler."""
+    logger = logging.getLogger(name)
+    logger.setLevel(logging.INFO)
+    return logger
 
 
 _langchain_instrumented = False
