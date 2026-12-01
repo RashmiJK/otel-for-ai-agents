@@ -6,14 +6,11 @@ from pprint import pprint
 import config  # noqa: F401 — loads .env as a side effect of import
 
 from claude_agent_sdk import ClaudeAgentOptions, query
-from opentelemetry import metrics, trace
+from opentelemetry import trace
 from opentelemetry._logs import set_logger_provider
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 
 import telemetry
 
@@ -83,23 +80,9 @@ if __name__ == "__main__":
     tracer = trace.get_tracer("agentc-app-tracer")
 
     # Metrics
-    metric_reader = PeriodicExportingMetricReader(
-        OTLPMetricExporter(endpoint="http://localhost:4318/v1/metrics"),
-        export_interval_millis=3000,
-    )
-    meter_provider = MeterProvider(resource=APP_RESOURCE, metric_readers=[metric_reader])
-    metrics.set_meter_provider(meter_provider)
-    meter = metrics.get_meter("agentc-app-meter")
-    run_counter = meter.create_counter(
-        "agentc.app.run.count",
-        unit="1",
-        description="Number of agent_c runs started",
-    )
-    run_duration = meter.create_histogram(
-        "agentc.app.run.duration",
-        unit="ms",
-        description="Time spent running an agent_c prompt end-to-end",
-    )
+    meter_provider = telemetry.setup_metrics("agentc-app")
+    run_metrics = telemetry.create_run_metrics()
+    run_attrs = {"agent": "C"}
 
     logger_provider = LoggerProvider(resource=APP_RESOURCE)
     logger_provider.add_log_record_processor(
@@ -120,11 +103,11 @@ if __name__ == "__main__":
 
     try:
         with tracer.start_as_current_span("agent_c_run"):
-            run_counter.add(1)
+            run_metrics.count.add(1, run_attrs)
             app_logger.info("Starting agent_c run")
             start = time.monotonic()
             asyncio.run(_main())
-            run_duration.record((time.monotonic() - start) * 1000)
+            run_metrics.duration.record(time.monotonic() - start, run_attrs)
     except KeyboardInterrupt:
         print("Exiting...")
     finally:

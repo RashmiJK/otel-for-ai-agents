@@ -1,5 +1,6 @@
 import asyncio
 import glob as glob_module
+import time
 
 import config  # noqa: F401 — loads .env as a side effect of import
 
@@ -52,6 +53,10 @@ if __name__ == "__main__":
     telemetry.instrument_langchain()
     tracer = trace.get_tracer("agentl-app-tracer")
 
+    meter_provider = telemetry.setup_metrics("agentl-app")
+    run_metrics = telemetry.create_run_metrics()
+    run_attrs = {"agent": "L"}
+
     async def main():
         async for message in run(
             "Search the LangChain documentation and briefly explain "
@@ -61,6 +66,10 @@ if __name__ == "__main__":
 
     try:
         with tracer.start_as_current_span("agent_l_run"):
+            run_metrics.count.add(1, run_attrs)
+            start = time.monotonic()
             asyncio.run(main())
+            run_metrics.duration.record(time.monotonic() - start, run_attrs)
     finally:
         tracer_provider.force_flush()
+        meter_provider.force_flush()
