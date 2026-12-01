@@ -63,15 +63,21 @@ Check `docker ps` first if any of this looks familiar — a `--name` collision
 from an already-running container is the most common snag here.
 
 1. Start the backend (bundles Tempo/Prometheus/Loki + a Grafana UI in one
-   container):
+   container), mounting this repo's `tempo-config.yaml`:
 
    ```bash
    docker run -d --name otel-lgtm \
      -p 127.0.0.1:3000:3000 \
      -p 127.0.0.1:6317:4317 \
      -p 127.0.0.1:6318:4318 \
+     -v "$(pwd)/tempo-config.yaml:/otel-lgtm/tempo-config.yaml" \
      grafana/otel-lgtm
    ```
+
+   `tempo-config.yaml` is the image's own Tempo config plus one line,
+   `max_attribute_bytes: 131072`. Tempo's default (2048 bytes) silently
+   truncates long span attributes — on Agent L's LLM/tool spans that cuts
+   prompts and tool outputs (`input.value`/`output.value`) mid-sentence.
 
 2. Start the Collector, mounting this repo's `collector-config.yaml`:
 
