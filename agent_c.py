@@ -4,16 +4,11 @@ import time
 from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
+import telemetry
 from claude_agent_sdk import query, ClaudeAgentOptions
-
-# Shared across all three signals
-from opentelemetry.sdk.resources import Resource
 
 # Traces
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 # Metrics
 from opentelemetry import metrics
@@ -85,18 +80,10 @@ if __name__ == "__main__":
     #   auto-picks up its trace_id/span_id via LoggingHandler, correlating
     #   it to that span, even though logs (like metrics) have no
     #   parent-child structure of their own.
-    APP_RESOURCE = Resource.create({
-        "service.name": "agentc-app",
-        "service.version": "0.0.1",
-        "deployment.environment": "dev",
-    })
+    APP_RESOURCE = telemetry.build_resource("agentc-app")
 
     # Traces
-    tracer_provider = TracerProvider(resource=APP_RESOURCE)
-    tracer_provider.add_span_processor(
-        SimpleSpanProcessor(OTLPSpanExporter(endpoint="http://localhost:4318/v1/traces"))
-    )
-    trace.set_tracer_provider(tracer_provider)
+    tracer_provider = telemetry.setup_tracing("agentc-app")
     tracer = trace.get_tracer("agentc-app-tracer")
 
     # Metrics

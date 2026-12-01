@@ -2,6 +2,8 @@ import glob as glob_module
 import asyncio
 
 import config  # noqa: F401 — loads .env as a side effect of import
+import telemetry
+from opentelemetry import trace
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain_community.tools import ShellTool
@@ -39,6 +41,9 @@ async def run(prompt: str):
 
 
 if __name__ == "__main__":
+    tracer_provider = telemetry.setup_tracing("agentl-app")
+    telemetry.instrument_langchain()
+    tracer = trace.get_tracer("agentl-app-tracer")
 
     async def main():
         async for message in run(
@@ -46,4 +51,8 @@ if __name__ == "__main__":
         ):
             message.pretty_print()
 
-    asyncio.run(main())
+    try:
+        with tracer.start_as_current_span("agent_l_run"):
+            asyncio.run(main())
+    finally:
+        tracer_provider.force_flush()
