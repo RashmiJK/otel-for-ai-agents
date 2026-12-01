@@ -1,4 +1,5 @@
 import glob as glob_module
+import asyncio
 
 import config  # noqa: F401 — loads .env as a side effect of import
 from langchain.agents import create_agent
@@ -28,16 +29,21 @@ def glob_tool(pattern: str) -> list[str]:
 model = init_chat_model("openai:gpt-4.1")
 
 
-async def run(prompt: str) -> str:
+async def run(prompt: str):
     mcp_tools = await mcp_client.get_tools()
     agent = create_agent(model, tools=[shell_tool, read_tool, glob_tool, *mcp_tools])
-    response = await agent.ainvoke({"messages": prompt})
-    return response["messages"][-1].content
+    async for chunk in agent.astream({"messages": prompt}, stream_mode="updates"):
+        for update in chunk.values():
+            for message in update["messages"]:
+                yield message
 
 
 if __name__ == "__main__":
-    import asyncio
 
-    print(asyncio.run(run(
-        "Search the LangChain documentation and briefly explain what a LangGraph checkpointer is."
-    )))
+    async def main():
+        async for message in run(
+            "Search the LangChain documentation and briefly explain what a LangGraph checkpointer is."
+        ):
+            message.pretty_print()
+
+    asyncio.run(main())
