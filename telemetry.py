@@ -114,33 +114,33 @@ def _not_from_otel_sdk(record: logging.LogRecord) -> bool:
 
 
 def setup_logging(service_name: str) -> LoggerProvider:
-    """Create the global LoggerProvider and attach it to the root logger.
-
-    - Root logger at WARNING: every library's warnings/errors are exported.
-    - Our own loggers (see get_app_logger) log at INFO.
-    - A console handler keeps warnings visible in the terminal.
-    - warnings.warn(...) messages are routed into logging ("py.warnings").
-    Safe to call more than once.
-    """
+    """Send Python logs to the Collector and the terminal. Safe to call more than once."""
     global _logger_provider
     if _logger_provider is not None:
         return _logger_provider
 
+    # Build the OpenTelemetry sender (provider -> batch processor -> exporter).
     provider = LoggerProvider(resource=build_resource(service_name))
     provider.add_log_record_processor(
         BatchLogRecordProcessor(OTLPLogExporter(endpoint=f"{OTLP_ENDPOINT}/v1/logs"))
     )
     set_logger_provider(provider)
 
+    # Build two handlers: one for OpenTelemetry, one for the terminal.
     otel_handler = LoggingHandler(logger_provider=provider)
     otel_handler.addFilter(_not_from_otel_sdk)
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.WARNING)
 
+    # Get the root logger. WARNING keeps library INFO/DEBUG noise out.
     root = logging.getLogger()
     root.setLevel(logging.WARNING)
+
+    # Attach both handlers to root, so they cover every logger that propagates.
     root.addHandler(otel_handler)
     root.addHandler(console_handler)
+
+    # Also route warnings.warn(...) messages through logging.
     logging.captureWarnings(True)
 
     _logger_provider = provider
