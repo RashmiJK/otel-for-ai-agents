@@ -1,14 +1,23 @@
 """Gradio UI: run Agent L (LangGraph) or Agent C (Claude Agent SDK) on one prompt.
 
-Telemetry starts on import of `otel_setup`. Launch still echoes the prompt.
+Telemetry starts on import of `otel_setup`. Agent L runs for real; Agent C still echoes.
 """
 
+import json
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import config  # noqa: F401 — loads .env as a side effect of import
 import otel_setup
 
 import gradio as gr
+from langchain_core.messages import AIMessage, ToolMessage
+
+import agent_l
+import telemetry
 
 TITLE = "Observing AI Agents with OpenTelemetry"
 
@@ -18,7 +27,7 @@ OTEL_ICON_SVG = (Path(__file__).parent / "assets" / "opentelemetry-icon-color.sv
 # Short prompts; the first two name each agent's docs MCP server, so they trigger
 # an MCP tool call.
 EXAMPLES = [
-    "Search the LangChain docs: what is a LangGraph checkpointer?",
+    agent_l.EXAMPLE_PROMPT,
     "Search the OpenTelemetry docs: what is an exporter? Cite sources.",
     # Uses the local file tools (Glob, Read) instead of MCP, and works for both agents.
     "List the Python files here, then summarise what telemetry.py sets up.",
@@ -90,6 +99,26 @@ CSS = f"""
 /* Only the description absorbs spare height; Gradio's equal_height makes every child grow */
 .tile-info {{ flex-grow: 1 !important; }}
 .card:has(.tile-info) > :not(.tile-info) {{ flex-grow: 0 !important; }}
+/* Status line above the transcript; the final answer in a white box below it */
+.status p {{ margin: 0 !important; font-size: 14px; color: #495057; }}
+/* Capped with its own scrollbar, so a long answer can't stretch both (equal-height) tiles */
+.block.answer {{
+    background: white;
+    border-radius: 12px;
+    padding: 4px 14px;
+    max-height: 360px;
+    overflow-y: auto;
+}}
+/* Disabled Launch (a run is going): faded blue, not blue-over-orange brown */
+.card button.primary:disabled {{
+    background: color-mix(in srgb, {OTEL_LOGO_BLUE} 45%, white) !important;
+    opacity: 1 !important;
+}}
+/* Running tile: logo-blue border and glow, set by the handler while the agent works */
+.card.running {{
+    border-color: {OTEL_LOGO_BLUE};
+    box-shadow: 0 0 0 3px color-mix(in srgb, {OTEL_LOGO_BLUE} 30%, transparent);
+}}
 .gradio-container {{
     width: 100% !important;  /* fill the window up to the cap, whatever the content */
     max-width: 1400px !important;  /* readable line length on wide screens; centred */
@@ -105,25 +134,107 @@ CSS = f"""
 FORCE_LIGHT_JS = "() => { document.body.classList.remove('dark'); }"
 
 
+IDLE = "● idle"
+RUNNING = "◌ running…"
+
+
 def echo(prompt: str) -> str:
     """Placeholder for a real agent run: show what would be sent."""
     return f"Would send: {prompt}" if prompt.strip() else "Enter a prompt first."
 
 
-def agent_tile(badge: str, chip: str, title: str, description: str) -> tuple[gr.Button, gr.Textbox]:
-    """Build one agent tile inside the current gr.Column; return its button and output."""
-    # tile-info grows to fill spare height, so both Launch buttons line up.
-    gr.Markdown(f"`{badge}` · `{chip}`\n\n### {title}\n\n{description}", elem_classes="tile-info")
-    launch = gr.Button(f"Launch {badge}", variant="primary")
-    # container=False drops Gradio's outer frame (and its label); the placeholder
-    # is the handoff's empty-state text instead.
-    transcript = gr.Textbox(
-        lines=8,
-        interactive=False,
-        container=False,
-        placeholder=f"Transcript will stream here once you launch {badge}.",
+@dataclass
+class Tile:
+    """The parts of an agent tile that a run updates."""
+
+    column: gr.Column
+    launch: gr.Button
+    status: gr.Markdown
+    transcript: gr.Textbox
+    answer: gr.Markdown
+
+    @property
+    def outputs(self) -> list[Any]:
+        """Run handlers yield values for these, in this order (see tile_update)."""
+        return [self.status, self.transcript, self.answer, self.launch, self.column]
+
+
+def agent_tile(badge: str, chip: str, title: str, description: str) -> Tile:
+    """Build one agent tile (an orange card) in the current gr.Row."""
+    with gr.Column(elem_classes="card") as column:
+        # tile-info grows to fill spare height, so both Launch buttons line up.
+        gr.Markdown(
+            f"`{badge}` · `{chip}`\n\n### {title}\n\n{description}", elem_classes="tile-info"
+        )
+        launch = gr.Button(f"Launch {badge}", variant="primary")
+        status = gr.Markdown(IDLE, elem_classes="status")
+        # container=False drops Gradio's outer frame (and its label); the placeholder
+        # is the handoff's empty-state text instead.
+        transcript = gr.Textbox(
+            lines=8,
+            interactive=False,
+            container=False,
+            placeholder=f"Transcript will stream here once you launch {badge}.",
+        )
+        answer = gr.Markdown(visible=False, elem_classes="answer")
+    return Tile(column, launch, status, transcript, answer)
+
+
+def tile_update(status: str, rows: list[str], answer: str, running: bool) -> tuple[Any, ...]:
+    """New values for Tile.outputs: status, transcript, answer, button, card."""
+    return (
+        status,
+        "\n".join(rows),
+        gr.Markdown(answer, visible=bool(answer)),
+        gr.Button(interactive=not running),  # no second click while a run is going
+        gr.Column(elem_classes=["card", "running"] if running else ["card"]),
     )
-    return launch, transcript
+
+
+def _short(text: str, limit: int = 80) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def describe(message: Any) -> str | None:
+    """One transcript row for a LangGraph message (None for messages we don't show)."""
+    if isinstance(message, AIMessage):
+        if message.tool_calls:
+            return "\n".join(
+                f"→ Tool call: {call['name']}({_short(json.dumps(call['args']))})"
+                for call in message.tool_calls
+            )
+        return "✓ Final answer"
+    if isinstance(message, ToolMessage):
+        return f"← Tool result: {message.name} ({len(message.text):,} chars)"
+    return None
+
+
+async def run_agent_l(prompt: str) -> AsyncIterator[tuple[Any, ...]]:
+    """Run Agent L and stream its steps into the tile.
+
+    `async def` + `yield` on purpose: Gradio runs every step of one click in a
+    single task, so traced_run's `agent_run` span stays current for the whole
+    run. A plain `def` generator would lose the span after the first step.
+    """
+    if not prompt.strip():
+        yield tile_update("Enter a prompt first.", [], "", running=False)
+        return
+
+    rows: list[str] = []
+    answer = ""
+    start = time.monotonic()
+    yield tile_update(RUNNING, rows, answer, running=True)
+    try:
+        async for message in telemetry.traced_run("L", agent_l.run, prompt):
+            if row := describe(message):
+                rows.append(row)
+            if isinstance(message, AIMessage) and not message.tool_calls:
+                answer = message.text
+            yield tile_update(RUNNING, rows, answer, running=True)
+    except Exception as exc:  # traced_run has already recorded it on the span
+        yield tile_update(f"✗ error · {exc}", rows, answer, running=False)
+        return
+    yield tile_update(f"✓ done · {time.monotonic() - start:.1f}s", rows, answer, running=False)
 
 
 with gr.Blocks(title=TITLE) as demo:
@@ -155,25 +266,29 @@ with gr.Blocks(title=TITLE) as demo:
 
     # Agent tiles: independent, side by side; equal_height makes both cards the same height
     with gr.Row(equal_height=True):
-        with gr.Column(elem_classes="card"):
-            l_launch, l_transcript = agent_tile(
-                "Agent L",
-                "LangChain instrumentor",
-                "LangGraph",
-                "Built with LangGraph; tools instrumented automatically via the "
-                "LangChain OpenInference instrumentor.",
-            )
-        with gr.Column(elem_classes="card"):
-            c_launch, c_transcript = agent_tile(
-                "Agent C",
-                "Claude Agent SDK",
-                "Claude Agent SDK",
-                "Built with the Claude Agent SDK; traced via the Claude CLI's built-in "
-                "OpenTelemetry telemetry.",
-            )
+        agent_l_tile = agent_tile(
+            "Agent L",
+            "LangChain instrumentor",
+            "LangGraph",
+            "Built with LangGraph; tools instrumented automatically via the "
+            "LangChain OpenInference instrumentor.",
+        )
+        agent_c_tile = agent_tile(
+            "Agent C",
+            "Claude Agent SDK",
+            "Claude Agent SDK",
+            "Built with the Claude Agent SDK; traced via the Claude CLI's built-in "
+            "OpenTelemetry telemetry.",
+        )
 
-    l_launch.click(echo, inputs=prompt, outputs=l_transcript)
-    c_launch.click(echo, inputs=prompt, outputs=c_transcript)
+    agent_l_tile.launch.click(
+        run_agent_l,
+        inputs=prompt,
+        outputs=agent_l_tile.outputs,
+        # Our status line and card glow show progress; Gradio's own overlay would clash.
+        show_progress="hidden",
+    )
+    agent_c_tile.launch.click(echo, inputs=prompt, outputs=agent_c_tile.transcript)
 
 
 if __name__ == "__main__":

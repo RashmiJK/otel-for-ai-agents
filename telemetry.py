@@ -191,7 +191,8 @@ async def traced_run(
       agent's own spans nest under it (Agent L: OpenInference; Agent C: the CLI,
       via TRACEPARENT). An exception is recorded on the span and marks it as an error.
     - Metrics `agent.run.count` / `agent.run.duration` with `{"agent": agent}`.
-    - A "Starting agent run" log from the `agent_run` logger, linked to the span.
+    - A "Starting agent run: Agent C|L" log from the `agent_run` logger, linked to
+      the span (the agent is also in its `agent.name` attribute, for filtering).
     - Call it from an `async def` (a Gradio async generator handler or asyncio.run):
       one task drives every step, so the span stays current across the yields.
       A plain `def` generator handler would lose it after the first step.
@@ -204,7 +205,9 @@ async def traced_run(
     tracer = trace.get_tracer("otel-agents-app")
     with tracer.start_as_current_span("agent_run", attributes={"agent.name": agent}):
         _run_metrics.count.add(1, attrs)
-        get_app_logger("agent_run").info("Starting agent run", extra={"agent.name": agent})
+        get_app_logger("agent_run").info(
+            "Starting agent run: Agent %s", agent, extra={"agent.name": agent}
+        )
         start = time.monotonic()
         try:
             async for message in run_fn(prompt):

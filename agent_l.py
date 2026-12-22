@@ -34,9 +34,13 @@ def glob_tool(pattern: str) -> list[str]:
 
 model = init_chat_model("openai:gpt-4.1")
 
+# Test prompt for `uv run agent_l.py`; app.py also shows it as an example pill.
+EXAMPLE_PROMPT = "Search the LangChain docs: what is a LangGraph checkpointer?"
+
 
 async def run(prompt: str):
-    mcp_tools = await mcp_client.get_tools()
+    # submit_feedback writes to the LangChain docs team; keep only the read-only tools.
+    mcp_tools = [t for t in await mcp_client.get_tools() if t.name != "submit_feedback"]
     agent = create_agent(model, tools=[shell_tool, read_tool, glob_tool, *mcp_tools])
     async for chunk in agent.astream(
         {"messages": [{"role": "user", "content": prompt}]}, stream_mode="updates"
@@ -55,12 +59,7 @@ if __name__ == "__main__":
     logger_provider = telemetry.setup_logging("agentl-app")
 
     async def main():
-        async for message in telemetry.traced_run(
-            "L",
-            run,
-            "Search the LangChain documentation and briefly explain "
-            "what a LangGraph checkpointer is.",
-        ):
+        async for message in telemetry.traced_run("L", run, EXAMPLE_PROMPT):
             message.pretty_print()
 
     try:
