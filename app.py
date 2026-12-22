@@ -1,9 +1,12 @@
 """Gradio UI: run Agent L (LangGraph) or Agent C (Claude Agent SDK) on one prompt.
 
-Stage 1: layout only. Launch echoes the prompt; no agents, no telemetry yet.
+Telemetry starts on import of `otel_setup`. Launch still echoes the prompt.
 """
 
 from pathlib import Path
+
+import config  # noqa: F401 — loads .env as a side effect of import
+import otel_setup
 
 import gradio as gr
 
@@ -174,4 +177,11 @@ with gr.Blocks(title=TITLE) as demo:
 
 
 if __name__ == "__main__":
-    demo.launch(css=CSS, js=FORCE_LIGHT_JS)  # Gradio 6: css/theme go to launch(), not gr.Blocks()
+    otel_setup.app_logger.info("%s started", otel_setup.SERVICE_NAME)
+    demo.launch(  # Gradio 6: css/theme go to launch(), not gr.Blocks()
+        css=CSS,
+        js=FORCE_LIGHT_JS,
+        # FastAPI (under Gradio) traces every web request with our provider; Gradio's
+        # background polling would flood the backend with spans unrelated to the agents.
+        app_kwargs={"telemetry": {"tracing": False}},
+    )

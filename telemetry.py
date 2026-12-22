@@ -22,7 +22,7 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 OTLP_ENDPOINT = "http://localhost:4318"  # the OpenTelemetry Collector
 
@@ -52,8 +52,10 @@ def setup_tracing(service_name: str) -> TracerProvider:
         return _tracer_provider
 
     provider = TracerProvider(resource=build_resource(service_name))
+    # Batched: spans queue up and export from a background thread, so a slow or
+    # unreachable Collector never blocks the app (scripts call force_flush() at exit).
     provider.add_span_processor(
-        SimpleSpanProcessor(OTLPSpanExporter(endpoint=f"{OTLP_ENDPOINT}/v1/traces"))
+        BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{OTLP_ENDPOINT}/v1/traces"))
     )
     trace.set_tracer_provider(provider)
     _tracer_provider = provider

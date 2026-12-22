@@ -35,11 +35,12 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-# `config` runs load_dotenv() on import, so it must come before third-party imports.
+# `config` runs load_dotenv() and `otel_setup` starts telemetry on import, so both
+# must come before third-party imports (in that order: config, then otel_setup).
 section-order = ["future", "standard-library", "env", "third-party", "first-party", "local-folder"]
 
 [tool.ruff.lint.isort.sections]
-env = ["config"]
+env = ["config", "otel_setup"]
 
 [tool.mypy]
 python_version = "3.11"
