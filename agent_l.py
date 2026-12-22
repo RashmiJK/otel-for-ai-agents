@@ -1,6 +1,5 @@
 import asyncio
 import glob as glob_module
-import time
 
 import config  # noqa: F401 — loads .env as a side effect of import
 
@@ -10,7 +9,6 @@ from langchain_community.tools import ShellTool
 from langchain_community.tools.file_management.read import ReadFileTool
 from langchain_core.tools import tool
 from langchain_mcp_adapters.client import MultiServerMCPClient
-from opentelemetry import trace
 
 import telemetry
 
@@ -49,31 +47,24 @@ async def run(prompt: str):
 
 
 if __name__ == "__main__":
+    # telemetry.traced_run() records the run: an agent_run span (the
+    # OpenInference LangGraph spans nest under it), run metrics, a start log.
     tracer_provider = telemetry.setup_tracing("agentl-app")
     telemetry.instrument_langchain()
-    tracer = trace.get_tracer("agentl-app-tracer")
-
     meter_provider = telemetry.setup_metrics("agentl-app")
-    run_metrics = telemetry.create_run_metrics()
-    run_attrs = {"agent": "L"}
-
     logger_provider = telemetry.setup_logging("agentl-app")
-    app_logger = telemetry.get_app_logger("agentl-app")
 
     async def main():
-        async for message in run(
+        async for message in telemetry.traced_run(
+            "L",
+            run,
             "Search the LangChain documentation and briefly explain "
-            "what a LangGraph checkpointer is."
+            "what a LangGraph checkpointer is.",
         ):
             message.pretty_print()
 
     try:
-        with tracer.start_as_current_span("agent_l_run"):
-            run_metrics.count.add(1, run_attrs)
-            app_logger.info("Starting agent_l run")
-            start = time.monotonic()
-            asyncio.run(main())
-            run_metrics.duration.record(time.monotonic() - start, run_attrs)
+        asyncio.run(main())
     finally:
         tracer_provider.force_flush()
         meter_provider.force_flush()

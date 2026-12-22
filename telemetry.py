@@ -7,7 +7,10 @@
 """
 
 import logging
+import time
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from typing import TypeVar
 
 from opentelemetry import metrics, trace
 from opentelemetry._logs import set_logger_provider
@@ -172,3 +175,39 @@ def instrument_langchain() -> None:
 
     LangChainInstrumentor().instrument(tracer_provider=_tracer_provider)
     _langchain_instrumented = True
+
+
+_run_metrics: RunMetrics | None = None
+
+T = TypeVar("T")  # whatever message type the agent's run() yields
+
+
+async def traced_run(
+    agent: str, run_fn: Callable[[str], AsyncIterator[T]], prompt: str
+) -> AsyncIterator[T]:
+    """Run one agent prompt with the shared run telemetry, passing every message through.
+
+    - Span `agent_run` (attribute `agent.name`), current for the whole run, so the
+      agent's own spans nest under it (Agent L: OpenInference; Agent C: the CLI,
+      via TRACEPARENT). An exception is recorded on the span and marks it as an error.
+    - Metrics `agent.run.count` / `agent.run.duration` with `{"agent": agent}`.
+    - A "Starting agent run" log from the `agent_run` logger, linked to the span.
+    - Call it from an `async def` (a Gradio async generator handler or asyncio.run):
+      one task drives every step, so the span stays current across the yields.
+      A plain `def` generator handler would lose it after the first step.
+    """
+    global _run_metrics
+    if _run_metrics is None:  # created once, after setup_metrics() has run
+        _run_metrics = create_run_metrics()
+    attrs = {"agent": agent}
+
+    tracer = trace.get_tracer("otel-agents-app")
+    with tracer.start_as_current_span("agent_run", attributes={"agent.name": agent}):
+        _run_metrics.count.add(1, attrs)
+        get_app_logger("agent_run").info("Starting agent run", extra={"agent.name": agent})
+        start = time.monotonic()
+        try:
+            async for message in run_fn(prompt):
+                yield message
+        finally:  # failed runs are timed too
+            _run_metrics.duration.record(time.monotonic() - start, attrs)

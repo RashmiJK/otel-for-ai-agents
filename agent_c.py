@@ -1,11 +1,9 @@
 import asyncio
-import time
 from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
 
 from claude_agent_sdk import ClaudeAgentOptions, query
-from opentelemetry import trace
 
 import telemetry
 
@@ -56,47 +54,34 @@ async def run(prompt: str):
 
 if __name__ == "__main__":
     # Minimal app-level telemetry, separate from the CLI subprocess's own
-    # telemetry (OTEL_ENV above):
+    # telemetry (OTEL_ENV above). telemetry.traced_run() records the run:
     # - Traces: real parent-child linkage — the Claude Agent SDK
     #   auto-injects TRACEPARENT/TRACESTATE into the CLI subprocess, so its
-    #   claude_code.interaction span becomes a child of agent_c_run below
+    #   claude_code.interaction span becomes a child of the agent_run span
     #   instead of a disconnected root trace.
     # - Metrics: no parent-child concept in OTel's data model — agentc-cli
     #   and agentc-app metrics stay two independent streams, associated
     #   only by sharing the same Resource attributes (telemetry.build_resource).
-    # - Logs: in between — a log emitted while agent_c_run is active
+    # - Logs: in between — a log emitted while agent_run is active
     #   auto-picks up its trace_id/span_id via LoggingHandler, correlating
     #   it to that span, even though logs (like metrics) have no
     #   parent-child structure of their own.
-
-    # Traces
     tracer_provider = telemetry.setup_tracing("agentc-app")
-    tracer = trace.get_tracer("agentc-app-tracer")
-
-    # Metrics
     meter_provider = telemetry.setup_metrics("agentc-app")
-    run_metrics = telemetry.create_run_metrics()
-    run_attrs = {"agent": "C"}
-
-    # Logs
     logger_provider = telemetry.setup_logging("agentc-app")
-    app_logger = telemetry.get_app_logger("agentc-app")
 
     async def _main():
-        async for message in run(
+        async for message in telemetry.traced_run(
+            "C",
+            run,
             "Search the OpenTelemetry documentation and provide a brief information on "
-            "what is an exporter in OpenTelemetry. Include citations."
+            "what is an exporter in OpenTelemetry. Include citations.",
         ):
             if hasattr(message, "result"):
                 pprint(message.result)
 
     try:
-        with tracer.start_as_current_span("agent_c_run"):
-            run_metrics.count.add(1, run_attrs)
-            app_logger.info("Starting agent_c run")
-            start = time.monotonic()
-            asyncio.run(_main())
-            run_metrics.duration.record(time.monotonic() - start, run_attrs)
+        asyncio.run(_main())
     except KeyboardInterrupt:
         print("Exiting...")
     finally:
