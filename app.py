@@ -1,11 +1,11 @@
 """Gradio UI: run Agent L (LangGraph) or Agent C (Claude Agent SDK) on one prompt.
 
-Telemetry starts on import of `otel_setup`. Agent L runs for real; Agent C still echoes.
+Telemetry starts on import of `otel_setup`, before the agents are imported.
 """
 
 import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,8 +14,16 @@ import config  # noqa: F401 — loads .env as a side effect of import
 import otel_setup
 
 import gradio as gr
+from claude_agent_sdk import (
+    AssistantMessage,
+    ResultMessage,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
+)
 from langchain_core.messages import AIMessage, ToolMessage
 
+import agent_c
 import agent_l
 import telemetry
 
@@ -28,7 +36,7 @@ OTEL_ICON_SVG = (Path(__file__).parent / "assets" / "opentelemetry-icon-color.sv
 # an MCP tool call.
 EXAMPLES = [
     agent_l.EXAMPLE_PROMPT,
-    "Search the OpenTelemetry docs: what is an exporter? Cite sources.",
+    agent_c.EXAMPLE_PROMPT,
     # Uses the local file tools (Glob, Read) instead of MCP, and works for both agents.
     "List the Python files here, then summarise what telemetry.py sets up.",
     # Spans both projects, so each agent searches the docs server it has.
@@ -138,11 +146,6 @@ IDLE = "● idle"
 RUNNING = "◌ running…"
 
 
-def echo(prompt: str) -> str:
-    """Placeholder for a real agent run: show what would be sent."""
-    return f"Would send: {prompt}" if prompt.strip() else "Enter a prompt first."
-
-
 @dataclass
 class Tile:
     """The parts of an agent tile that a run updates."""
@@ -170,11 +173,23 @@ def agent_tile(badge: str, chip: str, title: str, description: str) -> Tile:
         status = gr.Markdown(IDLE, elem_classes="status")
         # container=False drops Gradio's outer frame (and its label); the placeholder
         # is the handoff's empty-state text instead.
+        transcript_id = f"transcript-{badge[-1].lower()}"
         transcript = gr.Textbox(
+            elem_id=transcript_id,
             lines=8,
+            max_lines=8,  # longer transcripts scroll, so both Launch buttons stay level
             interactive=False,
             container=False,
             placeholder=f"Transcript will stream here once you launch {badge}.",
+        )
+        # Follow the newest row. Scrolling happens in the browser, so this event runs JS only;
+        # requestAnimationFrame waits until the new text is on the page.
+        transcript.change(
+            fn=None,
+            js=f"""() => requestAnimationFrame(() => {{
+                const box = document.querySelector("#{transcript_id} textarea");
+                box.scrollTop = box.scrollHeight;
+            }})""",
         )
         answer = gr.Markdown(visible=False, elem_classes="answer")
     return Tile(column, launch, status, transcript, answer)
@@ -195,46 +210,91 @@ def _short(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def describe(message: Any) -> str | None:
-    """One transcript row for a LangGraph message (None for messages we don't show)."""
-    if isinstance(message, AIMessage):
-        if message.tool_calls:
-            return "\n".join(
-                f"→ Tool call: {call['name']}({_short(json.dumps(call['args']))})"
-                for call in message.tool_calls
-            )
-        return "✓ Final answer"
-    if isinstance(message, ToolMessage):
-        return f"← Tool result: {message.name} ({len(message.text):,} chars)"
-    return None
+@dataclass
+class Step:
+    """What one agent message adds to the tile."""
+
+    row: str = ""  # transcript line(s)
+    answer: str = ""  # final answer
 
 
-async def run_agent_l(prompt: str) -> AsyncIterator[tuple[Any, ...]]:
-    """Run Agent L and stream its steps into the tile.
+def tool_call_row(name: str, args: dict[str, Any]) -> str:
+    return f"→ Tool call: {name}({_short(json.dumps(args))})"
 
-    `async def` + `yield` on purpose: Gradio runs every step of one click in a
-    single task, so traced_run's `agent_run` span stays current for the whole
-    run. A plain `def` generator would lose the span after the first step.
-    """
-    if not prompt.strip():
-        yield tile_update("Enter a prompt first.", [], "", running=False)
-        return
 
-    rows: list[str] = []
-    answer = ""
-    start = time.monotonic()
-    yield tile_update(RUNNING, rows, answer, running=True)
-    try:
-        async for message in telemetry.traced_run("L", agent_l.run, prompt):
-            if row := describe(message):
-                rows.append(row)
-            if isinstance(message, AIMessage) and not message.tool_calls:
-                answer = message.text
-            yield tile_update(RUNNING, rows, answer, running=True)
-    except Exception as exc:  # traced_run has already recorded it on the span
-        yield tile_update(f"✗ error · {exc}", rows, answer, running=False)
-        return
-    yield tile_update(f"✓ done · {time.monotonic() - start:.1f}s", rows, answer, running=False)
+async def agent_l_steps(prompt: str) -> AsyncIterator[Step]:
+    """Run Agent L and translate its LangGraph messages into steps."""
+    async for message in telemetry.traced_run("L", agent_l.run, prompt):
+        if isinstance(message, AIMessage) and message.tool_calls:
+            calls = [tool_call_row(call["name"], call["args"]) for call in message.tool_calls]
+            yield Step(row="\n".join(calls))
+        elif isinstance(message, AIMessage):
+            yield Step(row="✓ Final answer", answer=message.text)
+        elif isinstance(message, ToolMessage):
+            yield Step(row=f"← Tool result: {message.name} ({len(message.text):,} chars)")
+
+
+async def agent_c_steps(prompt: str) -> AsyncIterator[Step]:
+    """Run Agent C and translate its Claude Agent SDK messages into steps."""
+    tool_names: dict[str, str] = {}  # a result only has its call's id, so remember the names
+    async for message in telemetry.traced_run("C", agent_c.run, prompt):
+        if isinstance(message, AssistantMessage):
+            for block in message.content:
+                if isinstance(block, ToolUseBlock):
+                    name = block.name.split("__")[-1]  # mcp__<server>__<tool> -> <tool>
+                    tool_names[block.id] = name
+                    yield Step(row=tool_call_row(name, block.input))
+        elif isinstance(message, UserMessage) and isinstance(message.content, list):
+            for block in message.content:
+                if isinstance(block, ToolResultBlock):
+                    name = tool_names.get(block.tool_use_id, "unknown tool")
+                    yield Step(row=f"← Tool result: {name}{_result_size(block)}")
+        elif isinstance(message, ResultMessage) and not message.is_error:
+            yield Step(row="✓ Final answer", answer=message.result or "")
+
+
+def _result_size(block: ToolResultBlock) -> str:
+    """Size of a text result, or "error" for a failed call; empty if it has no text."""
+    if block.is_error:
+        return " (error)"
+    if isinstance(block.content, str):
+        size = len(block.content)
+    else:
+        size = sum(len(part.get("text", "")) for part in block.content or [])
+    return f" ({size:,} chars)" if size else ""
+
+
+def tile_handler(
+    agent_steps: Callable[[str], AsyncIterator[Step]],
+) -> Callable[[str], AsyncIterator[tuple[Any, ...]]]:
+    """Make the Launch handler for one agent; both tiles share this code."""
+
+    async def handler(prompt: str) -> AsyncIterator[tuple[Any, ...]]:
+        """Stream the agent's steps into its tile.
+
+        `async def` + `yield` on purpose: Gradio runs every step of one click in a
+        single task, so traced_run's `agent_run` span stays current for the whole
+        run. A plain `def` generator would lose the span after the first step.
+        """
+        if not prompt.strip():
+            yield tile_update("Enter a prompt first.", [], "", running=False)
+            return
+
+        rows: list[str] = []
+        answer = ""
+        start = time.monotonic()
+        yield tile_update(RUNNING, rows, answer, running=True)
+        try:
+            async for step in agent_steps(prompt):
+                rows.append(step.row)
+                answer = step.answer or answer
+                yield tile_update(RUNNING, rows, answer, running=True)
+        except Exception as exc:  # traced_run has already recorded it on the span
+            yield tile_update(f"✗ error · {exc}", rows, answer, running=False)
+            return
+        yield tile_update(f"✓ done · {time.monotonic() - start:.1f}s", rows, answer, running=False)
+
+    return handler
 
 
 with gr.Blocks(title=TITLE) as demo:
@@ -281,14 +341,14 @@ with gr.Blocks(title=TITLE) as demo:
             "OpenTelemetry telemetry.",
         )
 
-    agent_l_tile.launch.click(
-        run_agent_l,
-        inputs=prompt,
-        outputs=agent_l_tile.outputs,
-        # Our status line and card glow show progress; Gradio's own overlay would clash.
-        show_progress="hidden",
-    )
-    agent_c_tile.launch.click(echo, inputs=prompt, outputs=agent_c_tile.transcript)
+    for tile, agent_steps in ((agent_l_tile, agent_l_steps), (agent_c_tile, agent_c_steps)):
+        tile.launch.click(
+            tile_handler(agent_steps),
+            inputs=prompt,
+            outputs=tile.outputs,
+            # Our status line and card glow show progress; Gradio's own overlay would clash.
+            show_progress="hidden",
+        )
 
 
 if __name__ == "__main__":

@@ -3,7 +3,8 @@ from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
 
-from claude_agent_sdk import ClaudeAgentOptions, query
+from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
+from opentelemetry import trace
 
 import telemetry
 
@@ -31,6 +32,24 @@ OTEL_ENV = {
     "OTEL_LOG_RAW_API_BODIES": "1",
 }
 
+# Test prompt for `uv run agent_c.py`; app.py also shows it as an example pill.
+EXAMPLE_PROMPT = "Search the OpenTelemetry docs: what is an exporter? Cite sources."
+
+
+def record_usage(result: ResultMessage) -> None:
+    """Put the whole run's tokens and cost on the current span (`agent_run`)."""
+    usage = result.usage or {}
+    # Claude's `input_tokens` leaves out cached input; OTel's attribute includes it.
+    input_tokens = sum(
+        usage.get(key) or 0
+        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    )
+    span = trace.get_current_span()
+    span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
+    span.set_attribute("gen_ai.usage.output_tokens", usage.get("output_tokens") or 0)
+    if result.total_cost_usd is not None:
+        span.set_attribute("agent.cost_usd", result.total_cost_usd)  # the SDK's estimate
+
 
 async def run(prompt: str):
     options = ClaudeAgentOptions(
@@ -46,9 +65,19 @@ async def run(prompt: str):
             "Glob",
             "mcp__opentelemetry-docs__search_open_telemetry_knowledge_sources",
         ],
-        env=OTEL_ENV,
+        # Pinned: otherwise the CLI picks its own default, which can change between versions.
+        model="claude-opus-5-5",
+        # Isolate the CLI from the machine it runs on, so every clone gets the same agent:
+        # - setting_sources=[]: no user/project settings, output style, plugins or CLAUDE.md.
+        # - strict_mcp_config: only the MCP servers listed above.
+        # - CLAUDE_CODE_DISABLE_AUTO_MEMORY: no Claude Code memory (the two options miss it).
+        setting_sources=[],
+        strict_mcp_config=True,
+        env={**OTEL_ENV, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
     )
     async for message in query(prompt=prompt, options=options):
+        if isinstance(message, ResultMessage):
+            record_usage(message)
         yield message
 
 
@@ -71,12 +100,7 @@ if __name__ == "__main__":
     logger_provider = telemetry.setup_logging("agentc-app")
 
     async def _main():
-        async for message in telemetry.traced_run(
-            "C",
-            run,
-            "Search the OpenTelemetry documentation and provide a brief information on "
-            "what is an exporter in OpenTelemetry. Include citations.",
-        ):
+        async for message in telemetry.traced_run("C", run, EXAMPLE_PROMPT):
             if hasattr(message, "result"):
                 pprint(message.result)
 
