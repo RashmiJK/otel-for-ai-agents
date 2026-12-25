@@ -17,8 +17,9 @@ from opentelemetry._logs import set_logger_provider
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.metrics import Counter, Histogram
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
@@ -136,7 +137,8 @@ def setup_logging(service_name: str) -> LoggerProvider:
     set_logger_provider(provider)
 
     # Build two handlers: one for OpenTelemetry, one for the terminal.
-    otel_handler = LoggingHandler(logger_provider=provider)
+    # log_code_attributes adds the file, function and line that wrote each log.
+    otel_handler = LoggingHandler(logger_provider=provider, log_code_attributes=True)
     otel_handler.addFilter(_not_from_otel_sdk)
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.WARNING)
