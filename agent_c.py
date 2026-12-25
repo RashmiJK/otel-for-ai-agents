@@ -31,6 +31,9 @@ OTEL_ENV = {
     "OTEL_METRIC_EXPORT_INTERVAL": "1000",
     "OTEL_LOGS_EXPORT_INTERVAL": "1000",
     "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+    # Send counters as running totals. The CLI's default is "delta" (only what's new), which
+    # Prometheus-style backends drop, so its token and cost metrics would never show up.
+    "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "cumulative",
     # Standard OTLP resource attributes. These are used to identify the service in the backend.
     "OTEL_SERVICE_NAME": "agentc-cli",
     "OTEL_RESOURCE_ATTRIBUTES": "service.version=0.0.1,deployment.environment=dev",
