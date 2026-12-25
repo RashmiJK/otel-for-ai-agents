@@ -260,7 +260,8 @@ async def agent_l_steps(prompt: str, on_start: Callable[[str], None]) -> AsyncIt
             calls = [tool_call_row(call["name"], call["args"]) for call in message.tool_calls]
             yield Step(row="\n".join(calls))
         elif isinstance(message, AIMessage):
-            yield Step(row="✓ Final answer", answer=message.text)
+            # str(): LangChain's .text can also be called like a function, and Gradio would call it.
+            yield Step(row="✓ Final answer", answer=str(message.text))
         elif isinstance(message, ToolMessage):
             yield Step(row=f"← Tool result: {message.name} ({len(message.text):,} chars)")
 
