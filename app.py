@@ -106,12 +106,21 @@ CSS = f"""
     border-radius: 6px;
     padding: 2px 8px;
 }}
-/* Only the description absorbs spare height; Gradio's equal_height makes every child grow */
-.tile-info {{ flex-grow: 1 !important; }}
-.card:has(.tile-info) > :not(.tile-info) {{ flex-grow: 0 !important; }}
+/* Side by side, both tiles share the same five rows (description, Launch, status, transcript,
+   answer), so each part lines up with its twin whatever the text lengths. Narrower than
+   this, Gradio stacks the tiles. */
+@media (min-width: 768px) {{
+    .tiles {{ display: grid !important; grid-template: repeat(5, auto) / 1fr 1fr; }}
+    .tiles > .card {{
+        display: grid !important;
+        grid-row: span 5;
+        grid-template-rows: subgrid;
+        min-width: 0 !important;
+    }}
+}}
 /* Status line above the transcript; the final answer in a white box below it */
 .status p {{ margin: 0 !important; font-size: 14px; color: #495057; }}
-/* Capped with its own scrollbar, so a long answer can't stretch both (equal-height) tiles */
+/* Capped with its own scrollbar, so a long answer can't stretch both side-by-side tiles */
 .block.answer {{
     background: white;
     border-radius: 12px;
@@ -167,7 +176,6 @@ class Tile:
 def agent_tile(badge: str, chip: str, title: str, description: str) -> Tile:
     """Build one agent tile (an orange card) in the current gr.Row."""
     with gr.Column(elem_classes="card") as column:
-        # tile-info grows to fill spare height, so both Launch buttons line up.
         gr.Markdown(
             f"`{badge}` · `{chip}`\n\n### {title}\n\n{description}", elem_classes="tile-info"
         )
@@ -179,7 +187,7 @@ def agent_tile(badge: str, chip: str, title: str, description: str) -> Tile:
         transcript = gr.Textbox(
             elem_id=transcript_id,
             lines=8,
-            max_lines=8,  # longer transcripts scroll, so both Launch buttons stay level
+            max_lines=8,  # longer transcripts scroll instead of stretching the tile
             interactive=False,
             container=False,
             placeholder=f"Transcript will stream here once you launch {badge}.",
@@ -326,8 +334,8 @@ with gr.Blocks(title=TITLE) as demo:
                     chip.click(lambda text=text: text, outputs=prompt)
         gr.Markdown("The same prompt is sent to whichever agent you launch.")
 
-    # Agent tiles: independent, side by side; equal_height makes both cards the same height
-    with gr.Row(equal_height=True):
+    # Agent tiles: independent, side by side; the .tiles CSS lines up their parts
+    with gr.Row(elem_classes="tiles"):
         agent_l_tile = agent_tile(
             "Agent L",
             "LangChain instrumentor",
