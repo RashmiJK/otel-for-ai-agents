@@ -41,6 +41,8 @@ EXAMPLES = [
     "List the Python files here, then summarise what telemetry.py sets up.",
     # Spans both projects, so each agent searches the docs server it has.
     "Search the docs: how do I trace a LangGraph agent with OpenTelemetry?",
+    # Uses the shell: `wc` is allowed and `whoami` is blocked (see safe_tools.py).
+    "Count the lines in telemetry.py with wc, then run whoami.",
 ]
 
 OTEL_LOGO_BLUE = "#425cc7"  # from the OpenTelemetry logo SVG

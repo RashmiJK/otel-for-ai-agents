@@ -3,10 +3,19 @@ from pprint import pprint
 
 import config  # noqa: F401 — loads .env as a side effect of import
 
-from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
+from claude_agent_sdk import (
+    ClaudeAgentOptions,
+    HookContext,
+    HookInput,
+    HookJSONOutput,
+    HookMatcher,
+    ResultMessage,
+    query,
+)
 from opentelemetry import trace
 
 import telemetry
+from safe_tools import why_blocked
 
 OTEL_ENV = {
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
@@ -51,6 +60,24 @@ def record_usage(result: ResultMessage) -> None:
         span.set_attribute("agent.cost_usd", result.total_cost_usd)  # the SDK's estimate
 
 
+async def check_shell(
+    hook_input: HookInput, tool_use_id: str | None, context: HookContext
+) -> HookJSONOutput:
+    """Hook: Claude Code calls this before each Bash command and obeys the answer."""
+    if hook_input["hook_event_name"] != "PreToolUse":
+        return {}
+    reason = why_blocked(hook_input["tool_input"].get("command", ""))
+    if reason is None:
+        return {}  # no objection, so the command runs
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
 async def run(prompt: str):
     options = ClaudeAgentOptions(
         mcp_servers={
@@ -59,12 +86,18 @@ async def run(prompt: str):
                 "url": "https://opentelemetry.mcp.kapa.ai",
             }
         },
+        # The only built-in tools Claude is offered; Write, WebSearch and the rest are hidden.
+        tools=["Bash", "Read", "Glob"],
+        # Pre-approved, so they run without asking. This does not limit what Bash can run...
         allowed_tools=[
             "Bash",
             "Read",
             "Glob",
             "mcp__opentelemetry-docs__search_open_telemetry_knowledge_sources",
         ],
+        # ...so this hook checks each command first. If the hook itself fails, block.
+        hooks={"PreToolUse": [HookMatcher("Bash", [check_shell], on_failure="block")]},
+        disallowed_tools=["Read(//**/.env*)"],  # .env files hold API keys
         # Pinned: otherwise the CLI picks its own default, which can change between versions.
         model="claude-opus-5-5",
         # Isolate the CLI from the machine it runs on, so every clone gets the same agent:
