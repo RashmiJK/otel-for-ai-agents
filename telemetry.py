@@ -57,8 +57,12 @@ def setup_tracing(service_name: str) -> TracerProvider:
     provider = TracerProvider(resource=build_resource(service_name))
     # Batched: spans queue up and export from a background thread, so a slow or
     # unreachable Collector never blocks the app (scripts call force_flush() at exit).
+    # Sent every second (default: 5 s), so a finished run's trace can be opened sooner.
     provider.add_span_processor(
-        BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{OTLP_ENDPOINT}/v1/traces"))
+        BatchSpanProcessor(
+            OTLPSpanExporter(endpoint=f"{OTLP_ENDPOINT}/v1/traces"),
+            schedule_delay_millis=1000,
+        )
     )
     trace.set_tracer_provider(provider)
     _tracer_provider = provider
@@ -183,7 +187,10 @@ T = TypeVar("T")  # whatever message type the agent's run() yields
 
 
 async def traced_run(
-    agent: str, run_fn: Callable[[str], AsyncIterator[T]], prompt: str
+    agent: str,
+    run_fn: Callable[[str], AsyncIterator[T]],
+    prompt: str,
+    on_start: Callable[[str], None] | None = None,
 ) -> AsyncIterator[T]:
     """Run one agent prompt with the shared run telemetry, passing every message through.
 
@@ -193,6 +200,8 @@ async def traced_run(
     - Metrics `agent.run.count` / `agent.run.duration` with `{"agent": agent}`.
     - A "Starting agent run: Agent C|L" log from the `agent_run` logger, linked to
       the span (the agent is also in its `agent.name` attribute, for filtering).
+    - `on_start`, if given, receives the trace id before the agent runs, so the caller
+      has it even when the run fails before its first message.
     - Call it from an `async def` (a Gradio async generator handler or asyncio.run):
       one task drives every step, so the span stays current across the yields.
       A plain `def` generator handler would lose it after the first step.
@@ -203,7 +212,9 @@ async def traced_run(
     attrs = {"agent": agent}
 
     tracer = trace.get_tracer("otel-agents-app")
-    with tracer.start_as_current_span("agent_run", attributes={"agent.name": agent}):
+    with tracer.start_as_current_span("agent_run", attributes={"agent.name": agent}) as span:
+        if on_start is not None:
+            on_start(trace.format_trace_id(span.get_span_context().trace_id))
         _run_metrics.count.add(1, attrs)
         get_app_logger("agent_run").info(
             "Starting agent run: Agent %s", agent, extra={"agent.name": agent}

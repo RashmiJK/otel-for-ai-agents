@@ -4,6 +4,7 @@ Telemetry starts on import of `otel_setup`, before the agents are imported.
 """
 
 import json
+import os
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -44,6 +45,12 @@ EXAMPLES = [
     # Uses the shell: `wc` is allowed and `whoami` is blocked (see safe_tools.py).
     "Count the lines in telemetry.py with wc, then run whoami.",
 ]
+
+# Where the telemetry can be viewed, set in .env (see .env.example), so changing the backend
+# needs no code change. In the first two, {trace_id} is replaced by the run's id.
+TRACE_URL_TEMPLATE = os.getenv("TRACE_URL_TEMPLATE", "")
+LOGS_URL_TEMPLATE = os.getenv("LOGS_URL_TEMPLATE", "")
+METRICS_URL = os.getenv("METRICS_URL", "")
 
 OTEL_LOGO_BLUE = "#425cc7"  # from the OpenTelemetry logo SVG
 OTEL_NAVBAR_BLUE = "#3D4C86"  # opentelemetry.io navbar; darker, used for hover
@@ -120,6 +127,9 @@ CSS = f"""
 }}
 /* Status line above the transcript; the final answer in a white box below it */
 .status p {{ margin: 0 !important; font-size: 14px; color: #495057; }}
+/* Links to the telemetry: one run's on its status line, all runs' above the tiles */
+.status a, .metrics-link a {{ color: {OTEL_NAVBAR_BLUE} !important; font-weight: 600; }}
+.metrics-link p {{ margin: 0 !important; font-size: 15px; text-align: right; }}
 /* Capped with its own scrollbar, so a long answer can't stretch both side-by-side tiles */
 .block.answer {{
     background: white;
@@ -216,6 +226,17 @@ def tile_update(status: str, rows: list[str], answer: str, running: bool) -> tup
     )
 
 
+def run_links(trace_id: str) -> str:
+    """Links to one run's trace and logs; the bare trace id if no trace address is set."""
+    if TRACE_URL_TEMPLATE:
+        links = f" · [View trace ↗]({TRACE_URL_TEMPLATE.replace('{trace_id}', trace_id)})"
+    else:
+        links = f" · trace id `{trace_id}`"
+    if LOGS_URL_TEMPLATE:
+        links += f" · [View logs ↗]({LOGS_URL_TEMPLATE.replace('{trace_id}', trace_id)})"
+    return links
+
+
 def _short(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -232,9 +253,9 @@ def tool_call_row(name: str, args: dict[str, Any]) -> str:
     return f"→ Tool call: {name}({_short(json.dumps(args))})"
 
 
-async def agent_l_steps(prompt: str) -> AsyncIterator[Step]:
+async def agent_l_steps(prompt: str, on_start: Callable[[str], None]) -> AsyncIterator[Step]:
     """Run Agent L and translate its LangGraph messages into steps."""
-    async for message in telemetry.traced_run("L", agent_l.run, prompt):
+    async for message in telemetry.traced_run("L", agent_l.run, prompt, on_start):
         if isinstance(message, AIMessage) and message.tool_calls:
             calls = [tool_call_row(call["name"], call["args"]) for call in message.tool_calls]
             yield Step(row="\n".join(calls))
@@ -244,10 +265,10 @@ async def agent_l_steps(prompt: str) -> AsyncIterator[Step]:
             yield Step(row=f"← Tool result: {message.name} ({len(message.text):,} chars)")
 
 
-async def agent_c_steps(prompt: str) -> AsyncIterator[Step]:
+async def agent_c_steps(prompt: str, on_start: Callable[[str], None]) -> AsyncIterator[Step]:
     """Run Agent C and translate its Claude Agent SDK messages into steps."""
     tool_names: dict[str, str] = {}  # a result only has its call's id, so remember the names
-    async for message in telemetry.traced_run("C", agent_c.run, prompt):
+    async for message in telemetry.traced_run("C", agent_c.run, prompt, on_start):
         if isinstance(message, AssistantMessage):
             for block in message.content:
                 if isinstance(block, ToolUseBlock):
@@ -275,7 +296,7 @@ def _result_size(block: ToolResultBlock) -> str:
 
 
 def tile_handler(
-    agent_steps: Callable[[str], AsyncIterator[Step]],
+    agent_steps: Callable[[str, Callable[[str], None]], AsyncIterator[Step]],
 ) -> Callable[[str], AsyncIterator[tuple[Any, ...]]]:
     """Make the Launch handler for one agent; both tiles share this code."""
 
@@ -292,17 +313,24 @@ def tile_handler(
 
         rows: list[str] = []
         answer = ""
+        links = ""
+
+        def on_start(trace_id: str) -> None:
+            nonlocal links
+            links = run_links(trace_id)
+
         start = time.monotonic()
         yield tile_update(RUNNING, rows, answer, running=True)
         try:
-            async for step in agent_steps(prompt):
+            async for step in agent_steps(prompt, on_start):
                 rows.append(step.row)
                 answer = step.answer or answer
                 yield tile_update(RUNNING, rows, answer, running=True)
         except Exception as exc:  # traced_run has already recorded it on the span
-            yield tile_update(f"✗ error · {exc}", rows, answer, running=False)
+            yield tile_update(f"✗ error · {exc}{links}", rows, answer, running=False)
             return
-        yield tile_update(f"✓ done · {time.monotonic() - start:.1f}s", rows, answer, running=False)
+        status = f"✓ done · {time.monotonic() - start:.1f}s{links}"
+        yield tile_update(status, rows, answer, running=False)
 
     return handler
 
@@ -333,6 +361,12 @@ with gr.Blocks(title=TITLE) as demo:
                     # Default arg binds this loop's value; a bare closure would see the last one.
                     chip.click(lambda text=text: text, outputs=prompt)
         gr.Markdown("The same prompt is sent to whichever agent you launch.")
+
+    # Metrics add up every run of both agents, so their link sits outside the tiles
+    if METRICS_URL:
+        gr.Markdown(
+            f"Compare all runs: [View metrics ↗]({METRICS_URL})", elem_classes="metrics-link"
+        )
 
     # Agent tiles: independent, side by side; the .tiles CSS lines up their parts
     with gr.Row(elem_classes="tiles"):
