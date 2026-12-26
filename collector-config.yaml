@@ -10,28 +10,29 @@ processors:
   batch:
 
 exporters:
-  otlphttp/lgtm:
-    endpoint: http://host.docker.internal:6318
-    tls:
-      insecure: true
+  # The backend, reached by its service name in docker-compose.yml.
+  otlp_http/lgtm:
+    endpoint: http://otel-lgtm:4318
+  # Prints a line for everything that arrives: docker compose logs -f otel-collector
+  debug:
 
 extensions:
-  health_check:
-  pprof:
+  # Pages showing how the Collector is set up: http://localhost:55679/debug/pipelinez
   zpages:
+    endpoint: 0.0.0.0:55679
 
 service:
-  extensions: [health_check, pprof, zpages]
+  extensions: [zpages]
   pipelines:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlphttp/lgtm]
+      exporters: [otlp_http/lgtm, debug]
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlphttp/lgtm]
+      exporters: [otlp_http/lgtm, debug]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlphttp/lgtm]
+      exporters: [otlp_http/lgtm, debug]

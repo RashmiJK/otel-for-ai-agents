@@ -1,0 +1,24 @@
+# Start: docker compose up -d    Stop, keeping the data: docker compose stop
+services:
+  # The backend: stores and shows the telemetry.
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.32.0
+    ports:
+      - "127.0.0.1:3000:3000" # Grafana
+    volumes:
+      # The image's own Tempo settings plus one change (max_attribute_bytes): by default,
+      # long prompts and answers on spans are cut off at 2,048 bytes.
+      - "./tempo-config.yaml:/otel-lgtm/tempo-config.yaml:ro"
+
+  # Receives telemetry from the agents and passes it on to the backend.
+  otel-collector:
+    image: otel/opentelemetry-collector:0.158.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      # OTLP over HTTP, which both agents use. For an app that sends OTLP over gRPC,
+      # also add "127.0.0.1:4317:4317".
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:55679:55679" # the Collector's own status pages (zPages)
+    volumes:
+      - "./collector-config.yaml:/etc/otelcol/config.yaml:ro"
+    depends_on: [otel-lgtm]
