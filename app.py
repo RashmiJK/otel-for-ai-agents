@@ -192,7 +192,7 @@ def agent_tile(badge: str, chip: str, title: str, description: str) -> Tile:
         launch = gr.Button(f"Launch {badge}", variant="primary")
         status = gr.Markdown(IDLE, elem_classes="status")
         # container=False drops Gradio's outer frame (and its label); the placeholder
-        # is the handoff's empty-state text instead.
+        # says what the box is for instead.
         transcript_id = f"transcript-{badge[-1].lower()}"
         transcript = gr.Textbox(
             elem_id=transcript_id,

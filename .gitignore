@@ -12,9 +12,6 @@ wheels/
 # Project-specific files
 CLAUDE.md
 
-# UI mockups
-design_handoff_otel_agent_ui/
-
 # Reference material (local only)
 article-notes/
 
