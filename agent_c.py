@@ -27,16 +27,15 @@ OTEL_ENV = {
     "OTEL_LOGS_EXPORTER": "otlp",
     # Standard OTLP transport configuration.
     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": telemetry.OTLP_ENDPOINT,
     "OTEL_METRIC_EXPORT_INTERVAL": "1000",
     "OTEL_LOGS_EXPORT_INTERVAL": "1000",
     "OTEL_TRACES_EXPORT_INTERVAL": "1000",
     # Send counters as running totals. The CLI's default is "delta" (only what's new), which
     # Prometheus-style backends drop, so its token and cost metrics would never show up.
     "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "cumulative",
-    # Standard OTLP resource attributes. These are used to identify the service in the backend.
+    # Identifies the CLI in the backend, separate from our own app.
     "OTEL_SERVICE_NAME": "agentc-cli",
-    "OTEL_RESOURCE_ATTRIBUTES": "service.version=0.0.1,deployment.environment=dev",
     # Enable logging of user prompts to the backend.
     "OTEL_LOG_USER_PROMPTS": "1",
     "OTEL_LOG_TOOL_DETAILS": "1",
@@ -125,8 +124,7 @@ if __name__ == "__main__":
     #   claude_code.interaction span becomes a child of the agent_run span
     #   instead of a disconnected root trace.
     # - Metrics: no parent-child concept in OTel's data model — agentc-cli
-    #   and agentc-app metrics stay two independent streams, associated
-    #   only by sharing the same Resource attributes (telemetry.build_resource).
+    #   and agentc-app metrics stay two independent streams.
     # - Logs: in between — a log emitted while agent_run is active
     #   auto-picks up its trace_id/span_id via LoggingHandler, correlating
     #   it to that span, even though logs (like metrics) have no

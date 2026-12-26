@@ -7,6 +7,7 @@
 """
 
 import logging
+import os
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -28,7 +29,9 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-OTLP_ENDPOINT = "http://localhost:4318"  # the OpenTelemetry Collector
+# The Collector's address, changeable with OTel's standard variable. agent_c.py passes it on
+# to the Claude CLI, so both send to the same place.
+OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
 
 RUN_DURATION = "agent.run.duration"
 # Agent runs take seconds to minutes; the SDK's default buckets top out at 10,000.
@@ -40,13 +43,7 @@ _logger_provider: LoggerProvider | None = None
 
 
 def build_resource(service_name: str) -> Resource:
-    return Resource.create(
-        {
-            "service.name": service_name,
-            "service.version": "0.0.1",
-            "deployment.environment": "dev",
-        }
-    )
+    return Resource.create({"service.name": service_name})
 
 
 def setup_tracing(service_name: str) -> TracerProvider:
