@@ -26,9 +26,3 @@ article-notes/
 
 # claude interaction files
 .claude/
-
-# console export files
-collector-output.txt
-
-# collector config file used for inspect
-collector-config-inspect.yaml

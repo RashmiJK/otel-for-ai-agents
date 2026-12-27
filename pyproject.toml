@@ -1,7 +1,7 @@
 [project]
 name = "otel-for-ai-agents"
 version = "0.1.0"
-description = "Add your description here"
+description = "An end-to-end setup for collecting and viewing traces, logs and metrics from AI agents"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
