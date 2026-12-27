@@ -56,7 +56,6 @@ OTEL_LOGO_BLUE = "#425cc7"  # from the OpenTelemetry logo SVG
 OTEL_NAVBAR_BLUE = "#3D4C86"  # opentelemetry.io navbar; darker, used for hover
 OTEL_LOGO_ORANGE = "#f5a800"  # from the OpenTelemetry logo SVG
 OTEL_ORANGE = "#F5A700"  # opentelemetry.io secondary colour (logo orange)
-# Card fill and border: light tints of the OTel orange, mixed with white by the browser.
 # Cards: OTel orange at 50% strength (mixed with white), full-orange border.
 CARD_FILL = f"color-mix(in srgb, {OTEL_ORANGE} 50%, white)"
 CARD_BORDER = OTEL_ORANGE

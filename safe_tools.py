@@ -3,7 +3,7 @@
 - Agent L asks it inside its own tools (`agent_l.py`).
 - Agent C asks it from a hook that runs before Claude Code's built-in shell (`agent_c.py`).
 
-This is a simple guardrail for a learning project, not full security.
+This is a simple guardrail for this demo, not full security.
 """
 
 from pathlib import Path

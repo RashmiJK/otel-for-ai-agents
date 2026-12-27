@@ -1,7 +1,7 @@
 """Shared, app-level telemetry setup for both agents.
 
 - Defines functions only; importing this module has no side effects.
-- Callers (each agent's __main__, later app.py) call the setup once at startup.
+- Callers (each agent's __main__, and otel_setup.py for app.py) call the setup once at startup.
 - Providers are process-wide globals: after setup, any code calling
   trace.get_tracer(...) exports through the same pipeline.
 """
