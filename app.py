@@ -30,11 +30,10 @@ import telemetry
 
 TITLE = "Observing AI Agents with OpenTelemetry"
 
-# Official OpenTelemetry telescope icon (CNCF artwork repo), inlined into the title.
+# OpenTelemetry icon
 OTEL_ICON_SVG = (Path(__file__).parent / "assets" / "opentelemetry-icon-color.svg").read_text()
 
-# Short prompts; the first two name each agent's docs MCP server, so they trigger
-# an MCP tool call.
+# The first two use each agent's docs MCP server.
 EXAMPLES = [
     agent_l.EXAMPLE_PROMPT,
     agent_c.EXAMPLE_PROMPT,
@@ -46,16 +45,15 @@ EXAMPLES = [
     "Count the lines in telemetry.py with wc, then run whoami.",
 ]
 
-# Where the telemetry can be viewed, set in .env (see .env.example), so changing the backend
-# needs no code change. In the first two, {trace_id} is replaced by the run's id.
+# Links to the backend, set in .env (see .env.example).
 TRACE_URL_TEMPLATE = os.getenv("TRACE_URL_TEMPLATE", "")
 LOGS_URL_TEMPLATE = os.getenv("LOGS_URL_TEMPLATE", "")
 METRICS_URL = os.getenv("METRICS_URL", "")
 
-OTEL_LOGO_BLUE = "#425cc7"  # from the OpenTelemetry logo SVG
-OTEL_NAVBAR_BLUE = "#3D4C86"  # opentelemetry.io navbar; darker, used for hover
-OTEL_LOGO_ORANGE = "#f5a800"  # from the OpenTelemetry logo SVG
-OTEL_ORANGE = "#F5A700"  # opentelemetry.io secondary colour (logo orange)
+OTEL_LOGO_BLUE = "#425cc7"
+OTEL_NAVBAR_BLUE = "#3D4C86"
+OTEL_LOGO_ORANGE = "#f5a800"
+OTEL_ORANGE = "#F5A700"
 # Cards: OTel orange at 50% strength (mixed with white), full-orange border.
 CARD_FILL = f"color-mix(in srgb, {OTEL_ORANGE} 50%, white)"
 CARD_BORDER = OTEL_ORANGE
@@ -190,19 +188,16 @@ def agent_tile(badge: str, chip: str, title: str, description: str) -> Tile:
         )
         launch = gr.Button(f"Launch {badge}", variant="primary")
         status = gr.Markdown(IDLE, elem_classes="status")
-        # container=False drops Gradio's outer frame (and its label); the placeholder
-        # says what the box is for instead.
         transcript_id = f"transcript-{badge[-1].lower()}"
         transcript = gr.Textbox(
             elem_id=transcript_id,
             lines=8,
             max_lines=8,  # longer transcripts scroll instead of stretching the tile
             interactive=False,
-            container=False,
+            container=False,  # no outer frame or label
             placeholder=f"Transcript will stream here once you launch {badge}.",
         )
-        # Follow the newest row. Scrolling happens in the browser, so this event runs JS only;
-        # requestAnimationFrame waits until the new text is on the page.
+        # Scroll to the newest line, once the browser has drawn it.
         transcript.change(
             fn=None,
             js=f"""() => requestAnimationFrame(() => {{
