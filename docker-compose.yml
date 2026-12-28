@@ -2,7 +2,7 @@
 services:
   # The backend: stores and shows the telemetry.
   otel-lgtm:
-    image: grafana/otel-lgtm:0.32.0
+    image: grafana/otel-lgtm:0.44.0
     ports:
       - "127.0.0.1:3000:3000" # Grafana
     volumes:
@@ -12,7 +12,7 @@ services:
 
   # Receives telemetry from the agents and passes it on to the backend.
   otel-collector:
-    image: otel/opentelemetry-collector:0.158.0
+    image: otel/opentelemetry-collector:0.167.0
     command: ["--config=/etc/otelcol/config.yaml"]
     ports:
       # OTLP over HTTP, which both agents use. For an app that sends OTLP over gRPC,

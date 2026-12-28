@@ -6,13 +6,14 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
-processors:
-  batch:
-
 exporters:
   # The backend, reached by its service name in docker-compose.yml.
   otlp_http/lgtm:
     endpoint: http://otel-lgtm:4318
+    # Groups the telemetry, so it is sent in fewer, larger requests.
+    sending_queue:
+      batch:
+        enabled: true
   # Prints a line for everything that arrives: docker compose logs -f otel-collector
   debug:
 
@@ -26,13 +27,10 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
       exporters: [otlp_http/lgtm, debug]
     metrics:
       receivers: [otlp]
-      processors: [batch]
       exporters: [otlp_http/lgtm, debug]
     logs:
       receivers: [otlp]
-      processors: [batch]
       exporters: [otlp_http/lgtm, debug]
