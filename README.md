@@ -1,107 +1,390 @@
-# otel-for-ai-agents
+# Observing AI Agents with OpenTelemetry
 
-A beginner-friendly, **vendor-neutral** OpenTelemetry (OTel) sample for AI agents.
+An end-to-end setup for collecting and viewing traces, logs and metrics from AI agents.
 
-Two goals:
+This repository shows how to build observability into AI agents. It is a
+working demo that covers the whole path: agents that produce telemetry, an
+OpenTelemetry Collector that receives it, and Grafana to view it.
 
-1. Help people new to observability learn OpenTelemetry fundamentals.
-2. Provide a runnable sample app whose telemetry backend can be swapped
-   without code changes.
+![Agent L and Agent C send signals (traces, logs and metrics) to the OpenTelemetry Collector, which exports them to Grafana, the observability backend.](assets/architecture.svg)
 
-Two agents with roughly the same tool access are built for comparison — one
-with **LangGraph**, one with the **Claude Agent SDK** — both instrumented with
-OpenTelemetry. A Gradio UI lets you trigger either agent and watch its
-telemetry flow through an OpenTelemetry Collector to a backend of your choice
-(Jaeger, Phoenix, SigNoz, Grafana Tempo, ...), so swapping backends is a
-Collector config change, not a code change.
+Two agents are included as examples. The same approach works for other agents.
 
-## Setup
+- **Agent L** is built with LangGraph and uses an OpenAI model.
+- **Agent C** is built with the Claude Agent SDK and uses a Claude model.
 
-This project uses [uv](https://docs.astral.sh/uv/) to manage dependencies and
-the virtual environment.
+Both agents are minimal on purpose, so that their telemetry is easy to follow. Each has
+one MCP server for searching documentation and three local tools: run a shell command,
+read a file and find files.
+
+The telemetry added in the code is minimal too. For each run, it is one span, two metrics
+and one log line. The rest comes from an instrumentation library (Agent L) or from Claude
+Code itself (Agent C).
+
+In this demo, the agents run as a Python application on the local machine. The
+Collector and the backend run as Docker containers, started with Docker Compose:
+
+| Container | Image |
+|---|---|
+| OpenTelemetry Collector | `otel/opentelemetry-collector` |
+| Observability backend | `grafana/otel-lgtm`, which includes Grafana, Tempo, Loki and Prometheus |
+
+Every run shows the model calls, the tools used, how long each step took and how many
+tokens were needed.
+
+![The app after a run: the prompt at the top, and below it one tile per agent with its status, links to the trace and logs, tool calls and final answer.](assets/app.png)
+
+The app after both agents have run the same prompt.
+
+## Contents
+
+1. [What's in this repository](#1-whats-in-this-repository)
+2. [Set up and run the demo](#2-set-up-and-run-the-demo)
+3. [Explore the telemetry of an agent run](#3-explore-the-telemetry-of-an-agent-run)
+4. [Add telemetry to another agent](#4-add-telemetry-to-another-agent)
+5. [Send telemetry to another backend](#5-send-telemetry-to-another-backend)
+6. [Privacy and safety](#6-privacy-and-safety)
+7. [Development](#7-development)
+8. [References](#8-references)
+
+---
+
+## 1. What's in this repository
+
+| File | What it does |
+|---|---|
+| `app.py` | The web page for running the agents |
+| `agent_l.py`, `agent_c.py` | The two agents |
+| `safe_tools.py` | Limits which shell commands the agents can run |
+| `telemetry.py` | Sets up traces, logs and metrics for both agents |
+| `otel_setup.py` | Starts the telemetry before the app loads |
+| `config.py` | Loads the settings from `.env` |
+| `.env.example` | Template for the API keys and settings |
+| `docker-compose.yml` | Starts the Collector and Grafana |
+| `collector-config.yaml` | Tells the Collector what to receive and where to send it |
+| `tempo-config.yaml` | Settings for Tempo, which stores the traces |
+
+---
+
+## 2. Set up and run the demo
+
+### Prerequisites
+
+- [uv](https://docs.astral.sh/uv/), which installs Python and the packages
+- [Docker](https://docs.docker.com/get-started/get-docker/), which runs the OpenTelemetry
+  Collector and the observability backend
+- An OpenAI API key and an Anthropic API key. Both are required, and each run
+  costs a small amount.
+
+### Steps
+
+**Step 1: Get the code and install the packages**
 
 ```bash
+git clone https://github.com/RashmiJK/otel-for-ai-agents.git
+cd otel-for-ai-agents
 uv sync
 ```
 
-Add your API keys to a `.env` file in the project root (never commit this
-file):
+**Step 2: Add the API keys**
 
-```
-OPENAI_API_KEY=...
-ANTHROPIC_API_KEY=...
+```bash
+cp .env.example .env
 ```
 
-## Running the app
+Open `.env` and fill in `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Leave the rest as it is.
+
+**Step 3: Start the Collector and Grafana**
+
+Docker Compose starts both containers with one command, using the settings in
+`docker-compose.yml`. The `-d` (detached) option runs them in the background.
+
+```bash
+docker compose up -d
+```
+
+The first start downloads the images, so it can take a few minutes.
+
+**Step 4: Start the app**
 
 ```bash
 uv run app.py
 ```
 
-Or, for auto-reload during development:
+Open the address it prints, usually http://127.0.0.1:7860.
+
+**Step 5: Run an agent**
+
+Click an example prompt, then **Launch Agent L** or **Launch Agent C**.
+
+**Step 6: View the telemetry**
+
+The app has shortcuts: **View trace** and **View logs** open the latest run,
+and **View metrics** compares all runs.
+
+Grafana can also be opened directly at http://localhost:3000. No login is needed.
+Go to **Explore** and choose a data source:
+
+| Data source | Shows |
+|---|---|
+| Tempo | Traces |
+| Loki | Logs |
+| Prometheus | Metrics |
+
+### If a trace is missing or incomplete
+
+- Wait a second or two, then click **Run query** in Grafana. The last steps may
+  still be on their way.
+- A new trace can take about 10 seconds to appear in Tempo's search. **View trace** opens
+  it directly.
+- Run `docker compose ps`. Both containers should be up.
+- Run `docker compose logs otel-collector` to see whether the Collector received anything.
+- Open http://localhost:55679/debug/pipelinez to see how the Collector is set up.
+
+### Stop the demo
+
+Press `Ctrl+C` to stop the app. Then choose one:
 
 ```bash
-uv run gradio app.py
+docker compose stop   # keeps the data; `docker compose start` brings it back
+docker compose down   # removes the containers and the data
 ```
 
-No manual virtual environment activation needed — `uv run <cmd>` sets up the
-correct environment first.
+---
 
-### Observing telemetry (traces, metrics, logs)
+## 3. Explore the telemetry of an agent run
 
-`app.py`'s Gradio UI isn't built yet, so `agent_c.py` is today's stand-in
-for "the app" — it's the one script currently wired up to emit telemetry.
-To see it, bring the pipeline up **destination-first**: the backend, then
-the Collector forwarding to it, then the agent sending to that. Running the
-agent last matters — its OTLP exporters have no retry queue of their own, so
-anything sent before the rest of the chain is up is just lost. (The
-Collector itself *does* retry automatically, so starting it before the
-backend wouldn't lose data either — destination-first is just simpler to
-reason about and avoids a several-second window where nothing shows up yet.)
+Choose this example prompt in the app and launch both agents:
 
-Check `docker ps` first if any of this looks familiar — a `--name` collision
-from an already-running container is the most common snag here.
+> Count the lines in telemetry.py with wc, then run whoami.
 
-1. Start the backend (bundles Tempo/Prometheus/Loki + a Grafana UI in one
-   container), mounting this repo's `tempo-config.yaml`:
+The agents may run `wc` but not `whoami`, so one command works and the other is
+blocked.
 
-   ```bash
-   docker run -d --name otel-lgtm \
-     -p 127.0.0.1:3000:3000 \
-     -p 127.0.0.1:6317:4317 \
-     -p 127.0.0.1:6318:4318 \
-     -v "$(pwd)/tempo-config.yaml:/otel-lgtm/tempo-config.yaml" \
-     grafana/otel-lgtm
-   ```
+When both runs finish, view the signals in the observability backend. In this project,
+that is Grafana at http://localhost:3000. The **View** links in the app open the same
+data directly.
 
-   `tempo-config.yaml` is the image's own Tempo config plus one line,
-   `max_attribute_bytes: 131072`. Tempo's default (2048 bytes) silently
-   truncates long span attributes — on Agent L's LLM/tool spans that cuts
-   prompts and tool outputs (`input.value`/`output.value`) mid-sentence.
+The results below are from real runs. Timings, steps and the number of log lines vary
+from run to run, so new results will not match exactly.
 
-2. Start the Collector, mounting this repo's `collector-config.yaml`:
+### Trace: the path of one run, step by step
 
-   ```bash
-   docker run -d --name otel-collector \
-     -p 127.0.0.1:4317:4317 \
-     -p 127.0.0.1:4318:4318 \
-     -p 127.0.0.1:55679:55679 \
-     -v "$(pwd)/collector-config.yaml:/etc/otelcol/config.yaml" \
-     otel/opentelemetry-collector:0.158.0 \
-     --config /etc/otelcol/config.yaml
-   ```
+A trace is made of **spans**. Each span is one operation, such as a model call or a
+tool call, with a start time and a duration.
 
-3. Run the agent:
+**Agent L**
 
-   ```bash
-   uv run agent_c.py
-   ```
+![Trace of Agent L's run in Grafana: agent_run takes 4.15 seconds and contains two model calls and two shell tool calls.](assets/trace-agent-l.png)
 
-4. Open `http://localhost:3000` (login `admin`/`admin`) → **Explore** →
-   pick a data source: **Tempo** for traces, **Prometheus** for metrics,
-   **Loki** for logs.
+The first `model` span asks for both commands. The first `shell` span runs `wc`. The
+second is `whoami`, which was blocked. The last `model` span writes the answer.
 
-## Development
+**Agent C**
+
+![Trace of Agent C's run in Grafana: agent_run takes 14.33 seconds and contains four model calls and three tool calls.](assets/trace-agent-c.png)
+
+The first `claude_code.tool` span has both commands in one line and was blocked. The
+second runs `wc`. The third is `whoami`, which was blocked. The last
+`claude_code.llm_request` span writes the answer. The two colours are two services: the
+app and Claude Code.
+
+What the traces show:
+
+- **Time:** most of it is spent waiting for the model. Agent C also takes a few seconds
+  to start Claude Code, a separate program.
+- **Steps:** Agent C's first attempt was blocked, so it tried again. Each attempt has
+  its own span.
+- **Usage:** click `agent_run` for the tokens and, for Agent C, the estimated cost.
+
+Agent L's `whoami` span has the status OK even though the command was blocked, because the
+tool itself ran without an error. The `tool.outcome` attribute on the span records the
+actual result: `blocked`.
+
+To find blocked commands in all runs, use these queries in Tempo:
+
+```text
+{span.tool.outcome="blocked"}
+{name="claude_code.tool.blocked_on_user" && span.decision="reject"}
+```
+
+The first finds Agent L's and the second finds Agent C's.
+
+### Logs: the details of each event
+
+Every log line of a run carries the run's trace ID. To see them all, open **Explore** in
+Grafana, choose **Loki** and run this query with the trace ID copied from the top of the
+trace:
+
+```text
+{service_name=~".+"} | trace_id="TRACE_ID"
+```
+
+**View logs** in the app opens the same query, already filled in.
+
+| | Agent L | Agent C |
+|---|---|---|
+| Log lines in this run | 1 | 37 |
+| Where the prompts and answers are | On the spans, as `input.value` and `output.value` | In the logs |
+
+Both agents do the same task but report it differently, because the telemetry
+comes from different sources.
+
+To see which commands Agent C was allowed to run, use this query in Loki:
+
+```text
+{service_name="agentc-cli"} |= "claude_code.tool_decision"
+```
+
+Select the fields `decision`, `source` and `tool_parameters` on the left to show them in
+each line. `decision` is `accept` or `reject`, `source` says what decided it, and
+`tool_parameters` contains the command. These are the three decisions of this run:
+
+![Agent C's three tool decisions in Grafana: wc and whoami together were rejected, wc alone was accepted, and whoami was rejected.](assets/logs-agent-c.png)
+
+### Metrics: all runs together
+
+A trace describes one run. Metrics add up many runs, so launch the agents a few
+more times before looking at them.
+
+| Metric in Prometheus | What it shows |
+|---|---|
+| `agent_run_count_total` | How many runs each agent has started |
+| `agent_run_duration_seconds_sum` | Total time of all finished runs |
+| `agent_run_duration_seconds_count` | How many runs have finished |
+| `claude_code_token_usage_tokens_total` | Tokens used by Agent C |
+| `claude_code_cost_usage_USD_total` | Estimated cost of Agent C |
+
+**View metrics** opens the number of runs per agent. To see the average run time of each
+agent in seconds, use this query in Prometheus:
+
+```text
+sum by (agent) (last_over_time(agent_run_duration_seconds_sum[24h]))
+/
+sum by (agent) (last_over_time(agent_run_duration_seconds_count[24h]))
+```
+
+![Average run time of both agents in Grafana: at 08:55, Agent C falls from 25.3 to 19.8 seconds and Agent L from 6.4 to 5.8 seconds.](assets/metrics-average.png)
+
+The vertical axis is the average run time in seconds. The step at 08:55 is the two runs
+from this section. Both were faster than the earlier runs, so both averages went down.
+
+Counters start again at zero when the app restarts. Both queries add up the restarts of
+the last 24 hours, so earlier runs are still included.
+
+---
+
+## 4. Add telemetry to another agent
+
+The Collector and the backend stay the same. Only the way the agent produces telemetry
+changes. Depending on the agent's framework, one of these approaches can be followed:
+
+| The agent's framework | What to do | Example here |
+|---|---|---|
+| Has telemetry built in | Turn it on with settings | Agent C: `OTEL_ENV` in `agent_c.py` |
+| Has an OpenTelemetry [instrumentation library](https://opentelemetry.io/docs/languages/python/libraries/) | Install the library and switch it on | Agent L: `instrument_langchain()` in `telemetry.py` |
+| Has neither | [Create spans in the code](https://opentelemetry.io/docs/languages/python/instrumentation/) | `traced_run()` in `telemetry.py` |
+
+OpenTelemetry provides
+[Python libraries for AI frameworks](https://github.com/open-telemetry/opentelemetry-python-genai).
+Other projects offer them too: Agent L uses one from
+[OpenInference](https://github.com/Arize-ai/openinference), an open-source project by Arize.
+
+The approaches can be combined. Both agents here also use `traced_run()`, which gives every
+run the same `agent_run` span, so that the two agents can be compared.
+
+With any approach, set up telemetry once, before the agent runs. In this project,
+`otel_setup.py` does this when the app starts.
+
+---
+
+## 5. Send telemetry to another backend
+
+The agents send their signals only to the Collector, using
+[OTLP](https://opentelemetry.io/docs/specs/otlp/), OpenTelemetry's standard protocol.
+Another backend is therefore added in the Collector's configuration, and the agents' code
+stays the same.
+
+This example adds [Opik Cloud](https://www.comet.com/docs/opik/integrations/opentelemetry),
+the version of Comet's open-source LLM observability platform that Comet hosts, as a second
+observability backend. Opik accepts traces only, so logs and metrics still go only to Grafana.
+
+**Step 1: Add the API key and workspace name** to `.env`:
+
+```bash
+OPIK_API_KEY=
+OPIK_WORKSPACE=
+```
+
+**Step 2: Pass them to the Collector as environment variables** in `docker-compose.yml`,
+under `otel-collector`:
+
+```yaml
+    environment:
+      - OPIK_API_KEY=${OPIK_API_KEY}
+      - OPIK_WORKSPACE=${OPIK_WORKSPACE}
+```
+
+**Step 3: Add Opik** in `collector-config.yaml`, as an exporter and in the `traces` pipeline:
+
+```yaml
+exporters:
+  otlp_http/opik:
+    endpoint: https://www.comet.com/opik/api/v1/private/otel
+    headers:
+      Authorization: ${env:OPIK_API_KEY}
+      Comet-Workspace: ${env:OPIK_WORKSPACE}
+      projectName: otel-test
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http/lgtm, otlp_http/opik, debug]
+```
+
+**Step 4: Recreate the Collector container** to apply the changes:
+
+```bash
+docker compose up -d
+```
+
+Only containers whose configuration in `docker-compose.yml` has changed are recreated. Here,
+that is the Collector. Grafana keeps running and its data is kept.
+
+The next run appears in both Grafana and Opik. The prompts and answers in the traces are
+then also stored in Opik.
+
+Other backends that accept OTLP over HTTP are added the same way. The address, the headers
+and the supported signals differ, and are described in the backend's documentation.
+
+---
+
+## 6. Privacy and safety
+
+**Prompts and answers are stored in the telemetry.** This is on purpose, to show what the
+agents did. Don't enter anything private. To leave this content out:
+
+- Agent L: add `OPENINFERENCE_HIDE_INPUTS=true` and `OPENINFERENCE_HIDE_OUTPUTS=true` to `.env`.
+- Agent C: remove the four `OTEL_LOG_...` lines that are set to `"1"` in `agent_c.py`. The
+  names of tools and commands are still recorded.
+
+**What the agents can do.** They can find and read files, search the documentation of
+LangChain (Agent L) or OpenTelemetry (Agent C), and run five shell commands: `date`, `ls`,
+`pwd`, `sleep` and `wc`. The rule is in `safe_tools.py`. It is a simple guardrail for this
+demo, not full security.
+
+---
+
+## 7. Development
+
+To test one agent without the web page, run it on its own. It uses a fixed example
+prompt and sends the same telemetry:
+
+```bash
+uv run agent_l.py
+uv run agent_c.py
+```
 
 Linting, formatting and type checking use [ruff](https://docs.astral.sh/ruff/)
 and [mypy](https://mypy-lang.org/). Both are dev dependencies, installed by
@@ -114,3 +397,15 @@ uv run ruff check --fix   # lint, auto-fixing what's safe
 uv run ruff format        # format
 uv run mypy .             # type check
 ```
+
+---
+
+## 8. References
+
+1. [OpenTelemetry documentation](https://opentelemetry.io/docs/)
+2. [How OpenTelemetry Works - How to Collect Logs](https://youtu.be/bIxt1b0GOU4), video by
+   That DevOps Guy
+3. [Mastering Observability with OpenTelemetry](https://www.linkedin.com/learning/mastering-observability-with-opentelemetry),
+   LinkedIn Learning course by Daniel Khan
+4. [OpenTelemetry & Python: Manually set Span Status, Span Attributes and Span Events](https://youtu.be/jEbArKXtd0Y),
+   video by Adam Gardner
