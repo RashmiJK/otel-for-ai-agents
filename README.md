@@ -104,6 +104,10 @@ cp .env.example .env
 
 Open `.env` and fill in `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Leave the rest as it is.
 
+The runs shown in this README use `gpt-4.1` for Agent L. OpenAI shuts this model down on
+14 January 2027. From then on, set another OpenAI model in `agent_l.py`, such as
+`gpt-6-luna`. The telemetry setup stays the same.
+
 **Step 3: Start the Collector and Grafana**
 
 Docker Compose starts both containers with one command, using the settings in
