@@ -514,3 +514,9 @@ uv run mypy .             # type check
    LinkedIn Learning course by Daniel Khan
 4. [OpenTelemetry & Python: Manually set Span Status, Span Attributes and Span Events](https://youtu.be/jEbArKXtd0Y),
    video by Adam Gardner
+5. [What is Observability? | Grafana for Beginners Ep. 1](https://youtu.be/TQur9GJHIIQ), video by
+   Grafana
+6. [What is OTel? | OTel for Beginners - The JavaScript Journey](https://youtu.be/iEEIabOha8U),
+   video by OpenTelemetry
+7. [Exploring logs, metrics, and traces with Grafana | Grafana for Beginners Ep. 7](https://youtu.be/1q3YzX2DDM4),
+   video by Grafana
