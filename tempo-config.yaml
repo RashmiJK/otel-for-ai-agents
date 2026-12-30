@@ -1,3 +1,6 @@
+# From grafana/docker-otel-lgtm v0.44.0, Apache License 2.0
+# (https://www.apache.org/licenses/LICENSE-2.0).
+# Changed: added max_attribute_bytes.
 server:
   http_listen_port: 3200
   grpc_listen_port: 9096
