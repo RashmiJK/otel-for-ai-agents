@@ -8,8 +8,8 @@ OpenTelemetry Collector that receives it, and Grafana to view it.
 
 The setup is vendor neutral. The agents send their telemetry only to the Collector, using
 OpenTelemetry's standard protocol, so the backend can be changed or a second one added
-without changing the agents' code. [Section 5](#5-send-telemetry-to-another-backend) shows
-how.
+without changing the agents' code. The section
+[Send telemetry to other systems](#5-send-telemetry-to-other-systems) shows how.
 
 ![Agent L and Agent C send signals (traces, logs and metrics) to the OpenTelemetry Collector, which exports them to Grafana, the observability backend.](assets/architecture.svg)
 
@@ -46,8 +46,13 @@ The app after both agents have run the same prompt.
 1. [What's in this repository](#1-whats-in-this-repository)
 2. [Set up and run the demo](#2-set-up-and-run-the-demo)
 3. [Explore the telemetry of an agent run](#3-explore-the-telemetry-of-an-agent-run)
+   - [3.1 Trace: the path of one run, step by step](#31-trace-the-path-of-one-run-step-by-step)
+   - [3.2 Logs: the details of each event](#32-logs-the-details-of-each-event)
+   - [3.3 Metrics: all runs together](#33-metrics-all-runs-together)
 4. [Add telemetry to another agent](#4-add-telemetry-to-another-agent)
-5. [Send telemetry to another backend](#5-send-telemetry-to-another-backend)
+5. [Send telemetry to other systems](#5-send-telemetry-to-other-systems)
+   - [5.1 Another backend: Opik Cloud](#51-another-backend-opik-cloud)
+   - [5.2 Downstream systems: Kafka](#52-downstream-systems-kafka)
 6. [Privacy and safety](#6-privacy-and-safety)
 7. [Development](#7-development)
 8. [References](#8-references)
@@ -173,7 +178,7 @@ data directly.
 The results below are from real runs. Timings, steps and the number of log lines vary
 from run to run, so new results will not match exactly.
 
-### Trace: the path of one run, step by step
+### 3.1 Trace: the path of one run, step by step
 
 A trace is made of **spans**. Each span is one operation, such as a model call or a
 tool call, with a start time and a duration.
@@ -215,7 +220,7 @@ To find blocked commands in all runs, use these queries in Tempo:
 
 The first finds Agent L's and the second finds Agent C's.
 
-### Logs: the details of each event
+### 3.2 Logs: the details of each event
 
 Every log line of a run carries the run's trace ID. To see them all, open **Explore** in
 Grafana, choose **Loki** and run this query with the trace ID copied from the top of the
@@ -247,7 +252,7 @@ each line. `decision` is `accept` or `reject`, `source` says what decided it, an
 
 ![Agent C's three tool decisions in Grafana: wc and whoami together were rejected, wc alone was accepted, and whoami was rejected.](assets/logs-agent-c.png)
 
-### Metrics: all runs together
+### 3.3 Metrics: all runs together
 
 A trace describes one run. Metrics add up many runs, so launch the agents a few
 more times before looking at them.
@@ -303,12 +308,14 @@ With any approach, set up telemetry once, before the agent runs. In this project
 
 ---
 
-## 5. Send telemetry to another backend
+## 5. Send telemetry to other systems
 
 The agents send their signals only to the Collector, using
 [OTLP](https://opentelemetry.io/docs/specs/otlp/), OpenTelemetry's standard protocol.
-Another backend is therefore added in the Collector's configuration, and the agents' code
-stays the same.
+Another destination is therefore added in the Collector's configuration, and the agents'
+code stays the same. The two examples below are optional and independent of each other.
+
+### 5.1 Another backend: Opik Cloud
 
 This example adds [Opik Cloud](https://www.comet.com/docs/opik/integrations/opentelemetry),
 the version of Comet's open-source LLM observability platform that Comet hosts, as a second
@@ -330,7 +337,8 @@ under `otel-collector`:
       - OPIK_WORKSPACE=${OPIK_WORKSPACE}
 ```
 
-**Step 3: Add Opik** in `collector-config.yaml`, as an exporter and in the `traces` pipeline:
+**Step 3: Add Opik** in `collector-config.yaml`: the `otlp_http/opik` part goes under the
+existing `exporters`, and `otlp_http/opik` is added to the exporters of the `traces` pipeline:
 
 ```yaml
 exporters:
@@ -362,6 +370,94 @@ then also stored in Opik.
 
 Other backends that accept OTLP over HTTP are added the same way. The address, the headers
 and the supported signals differ, and are described in the backend's documentation.
+
+### 5.2 Downstream systems: Kafka
+
+The signals can also go to systems that are not for observability. This example publishes them to
+[Apache Kafka](https://kafka.apache.org/).
+
+Kafka is an event streaming platform. It keeps messages in named topics, and several systems
+can read the same topic independently. Kafka is not an observability backend. It passes the
+signals on, so that other systems can read them, for example for analytics, auditing or alerts.
+
+The path is: agents → Collector → Kafka → downstream systems. Grafana still receives all signals.
+
+**Step 1: Add a Kafka container** in `docker-compose.yml`, under `services`:
+
+```yaml
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1 # this server's number
+      KAFKA_PROCESS_ROLES: broker,controller # stores messages and manages Kafka
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093 # ports for messages and management
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092 # address other containers use
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER # listener used for management
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093 # the only controller: this server
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1 # one copy of the reading positions
+```
+
+These settings run Kafka as a single server, which is enough for a demo.
+
+**Step 2: Add Kafka** in `collector-config.yaml`: the `kafka` part goes under the existing
+`exporters`, and `kafka` is added to the exporters of all three pipelines:
+
+```yaml
+exporters:
+  kafka:
+    brokers: [kafka:9092]
+    traces:
+      encoding: otlp_json
+    metrics:
+      encoding: otlp_json
+    logs:
+      encoding: otlp_json
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http/lgtm, kafka, debug]
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_http/lgtm, kafka, debug]
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http/lgtm, kafka, debug]
+```
+
+The `otlp_json` encoding makes the messages readable as text. The default is a binary format.
+
+**Step 3: Start Kafka and restart the Collector**:
+
+```bash
+docker compose up -d
+docker compose restart otel-collector
+```
+
+The restart is needed because only the Collector's configuration file has changed, and
+`docker compose up -d` does not detect that.
+
+**Step 4: Read the signals from Kafka.** Run an agent in the app first. The Collector then
+publishes each signal to its own topic, which Kafka creates automatically:
+
+| Signal | Topic |
+|---|---|
+| Traces | `otlp_spans` |
+| Logs | `otlp_logs` |
+| Metrics | `otlp_metrics` |
+
+Kafka includes a command-line consumer, which takes the place of a downstream system here:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:9092 --topic otlp_spans --from-beginning
+```
+
+Each message is one line of JSON. New messages appear as they arrive, and `Ctrl+C` stops the
+consumer. To read the logs or metrics, change the topic name.
+
+The prompts and answers in the signals are then also stored in Kafka.
 
 ---
 
