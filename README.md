@@ -6,6 +6,11 @@ This repository shows how to build observability into AI agents. It is a
 working demo that covers the whole path: agents that produce telemetry, an
 OpenTelemetry Collector that receives it, and Grafana to view it.
 
+The setup is vendor neutral. The agents send their telemetry only to the Collector, using
+OpenTelemetry's standard protocol, so the backend can be changed or a second one added
+without changing the agents' code. [Section 5](#5-send-telemetry-to-another-backend) shows
+how.
+
 ![Agent L and Agent C send signals (traces, logs and metrics) to the OpenTelemetry Collector, which exports them to Grafana, the observability backend.](assets/architecture.svg)
 
 Two agents are included as examples. The same approach works for other agents.
