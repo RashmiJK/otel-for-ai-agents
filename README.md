@@ -305,7 +305,7 @@ Other projects offer them too: Agent L uses one from
 [OpenInference](https://github.com/Arize-ai/openinference), an open-source project by Arize.
 
 The approaches can be combined. Both agents here also use `traced_run()`, which gives every
-run the same `agent_run` span, so that the two agents can be compared.
+run the same `agent_run` span, so that each run can be followed from start to finish.
 
 With any approach, set up telemetry once, before the agent runs. In this project,
 `otel_setup.py` does this when the app starts.
