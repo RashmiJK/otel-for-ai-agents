@@ -129,7 +129,9 @@ Open the address it prints, usually http://127.0.0.1:7860.
 
 **Step 5: Run an agent**
 
-Click an example prompt, then **Launch Agent L** or **Launch Agent C**.
+Click an example prompt, then **Launch Agent L** or **Launch Agent C**. For Agent C, the
+prompts that search the documentation need a sign-in, described below. The others work
+without it.
 
 **Step 6: View the telemetry**
 
@@ -144,6 +146,28 @@ Go to **Explore** and choose a data source:
 | Tempo | Traces |
 | Loki | Logs |
 | Prometheus | Metrics |
+
+### Optional: documentation search for Agent C
+
+Agent C searches the OpenTelemetry documentation through the MCP server offered on the
+[OpenTelemetry website](https://opentelemetry.io/docs/), under **Ask AI**, then **Use MCP**.
+The server is run by [Kapa](https://docs.kapa.ai/retrieval/hosted-mcp-server), which
+requires a sign-in with a Google or GitHub account, to limit usage and prevent abuse.
+Without the sign-in, Agent C still runs and sends its telemetry, but it can't search the
+documentation.
+
+1. Install [Claude Code](https://code.claude.com/docs/en/setup).
+2. In the project folder, run:
+
+   ```bash
+   claude mcp add --transport http opentelemetry-docs https://opentelemetry.mcp.kapa.ai
+   claude mcp login opentelemetry-docs
+   ```
+
+The second command opens the sign-in page in the browser.
+
+The focus of this demo is telemetry, so another MCP server can be used instead. To change
+it, edit `mcp_servers` and `allowed_tools` in `agent_c.py`.
 
 ### If a trace is missing or incomplete
 
